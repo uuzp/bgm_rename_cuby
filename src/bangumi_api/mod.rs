@@ -1,0 +1,365 @@
+//! Bangumi 元数据与分页。HTTP 实现按平台隔离，界面不参与解析。
+mod http;
+use http::https_get_text;
+use miniserde::Deserialize;
+use std::borrow::Cow;
+use std::time::Duration;
+
+const BGM_API_BASE: &str = "https://api.bgm.tv";
+const DEFAULT_USER_AGENT: &str = "uuzp/bgm_rename_cuby";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+pub enum BangumiError {
+    Network(Cow<'static, str>),
+    NotFound,
+    RateLimit,
+    Parse(Cow<'static, str>),
+    InvalidInput(Cow<'static, str>),
+}
+
+impl std::fmt::Display for BangumiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            BangumiError::Network(msg) => write!(f, "网络错误: {}", msg),
+            BangumiError::NotFound => write!(f, "未找到请求的资源"),
+            BangumiError::RateLimit => write!(f, "请求频率限制，请稍后重试"),
+            BangumiError::Parse(msg) => write!(f, "数据解析错误: {}", msg),
+            BangumiError::InvalidInput(msg) => write!(f, "输入错误: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for BangumiError {}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Subject {
+    pub id: u64,
+    pub name: String,
+    pub name_cn: String,
+    pub air_date: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Episode {
+    pub sort: u64,
+    pub name: String,
+    pub name_cn: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Episodes {
+    pub items: Vec<Episode>,
+    pub year: i32,
+}
+
+impl Subject {
+    pub fn display_name(&self) -> &str {
+        if !self.name_cn.is_empty() {
+            &self.name_cn
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn year(&self) -> Option<i32> {
+        self.air_date
+            .as_ref()
+            .and_then(|date| date.get(0..4))
+            .and_then(|year_str| year_str.parse().ok())
+    }
+}
+
+impl Episode {
+    pub fn display_name(&self) -> &str {
+        if !self.name_cn.is_empty() {
+            &self.name_cn
+        } else {
+            &self.name
+        }
+    }
+}
+
+impl Episodes {
+    pub fn new(items: Vec<Episode>, subject: &Subject) -> Self {
+        Self {
+            items,
+            year: subject.year().unwrap_or(1970),
+        }
+    }
+
+    pub fn formatted_names(&self) -> Vec<String> {
+        if self.items.is_empty() {
+            return Vec::new();
+        }
+
+        let max_ep_num = self.items.iter().map(|ep| ep.sort).max().unwrap_or(0);
+        let num_digits = max_ep_num.to_string().len();
+
+        self.items
+            .iter()
+            .map(|episode| {
+                let name = episode.display_name();
+                format!("ep{:0width$} - {}", episode.sort, name, width = num_digits)
+            })
+            .collect()
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    list: Option<Vec<Subject>>,
+    code: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct EpisodeResponse {
+    total: usize,
+    data: Vec<Episode>,
+}
+
+fn fetch_json<T: Deserialize>(url: &str) -> Result<T, BangumiError> {
+    let response_text = https_get_text(url, DEFAULT_USER_AGENT, REQUEST_TIMEOUT, 5)?;
+    miniserde::json::from_str(&response_text)
+        .map_err(|e| BangumiError::Parse(format!("JSON解析失败: {}", e).into()))
+}
+
+fn percent_encode_path_segment(input: &str) -> String {
+    // RFC 3986 unreserved = ALPHA / DIGIT / "-" / "." / "_" / "~"
+    // Everything else is percent-encoded as UTF-8 bytes.
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => {
+                out.push('%');
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0x0F) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
+fn simplify_search_keywords(input: &str) -> String {
+    const TRIMMABLE: &[char] = &[
+        '!', '?', '.', ',', ':', ';', '~', '！', '？', '。', '，', '：', '；', '～', '、', '"',
+        '\'', '“', '”', '‘', '’', '(', ')', '[', ']', '{', '}', '（', '）', '【', '】', '《', '》',
+    ];
+
+    input
+        .trim()
+        .trim_matches(TRIMMABLE)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn search_subjects_once(keywords: &str) -> Result<Vec<Subject>, BangumiError> {
+    let encoded_keywords = percent_encode_path_segment(keywords);
+    let url = format!(
+        "{}/search/subject/{}?type=2&responseGroup=large&limit=25",
+        BGM_API_BASE, encoded_keywords
+    );
+
+    let response: SearchResponse = fetch_json(&url)?;
+    match (response.code, response.list) {
+        (Some(404), _) => Ok(Vec::new()),
+        (_, Some(list)) => Ok(list),
+        _ => Err(BangumiError::Parse("缺少番剧列表".into())),
+    }
+}
+
+pub fn search_subjects(keywords: &str) -> Result<Vec<Subject>, BangumiError> {
+    search_with(keywords, search_subjects_once)
+}
+
+fn search_with(
+    keywords: &str,
+    mut search: impl FnMut(&str) -> Result<Vec<Subject>, BangumiError>,
+) -> Result<Vec<Subject>, BangumiError> {
+    let query = keywords.trim();
+    if query.is_empty() {
+        return Err(BangumiError::InvalidInput("搜索关键词不能为空".into()));
+    }
+    if query.chars().count() > 100 {
+        return Err(BangumiError::InvalidInput("搜索关键词过长".into()));
+    }
+    let result = search(query);
+    // 只有未命中时才改变关键词。限流和网络错误不能靠改写番名解决。
+    match &result {
+        Ok(items) if items.is_empty() => (),
+        Err(BangumiError::NotFound) => (),
+        _ => return result,
+    }
+    let simplified = simplify_search_keywords(query);
+    if simplified.is_empty() || simplified == query {
+        Ok(Vec::new())
+    } else {
+        match search(&simplified) {
+            Err(BangumiError::NotFound) => Ok(Vec::new()),
+            other => other,
+        }
+    }
+}
+
+pub fn get_episodes(subject: &Subject) -> Result<Episodes, BangumiError> {
+    let items = fetch_pages(|offset| {
+        let url = format!(
+            "{BGM_API_BASE}/v0/episodes?subject_id={}&type=0&limit=100&offset={offset}",
+            subject.id
+        );
+        fetch_json(&url)
+    })?;
+    Ok(Episodes::new(items, subject))
+}
+
+fn fetch_pages(
+    mut page: impl FnMut(usize) -> Result<EpisodeResponse, BangumiError>,
+) -> Result<Vec<Episode>, BangumiError> {
+    let mut items = Vec::new();
+    loop {
+        let response = page(items.len())?;
+        if response.data.is_empty() && items.len() < response.total {
+            return Err(BangumiError::Parse("剧集分页不完整，请重新加载".into()));
+        }
+        items.extend(response.data);
+        if items.len() >= response.total {
+            return Ok(items);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_episodes_formatting() {
+        let episodes = vec![
+            Episode {
+                sort: 1,
+                name: "Episode 1".to_string(),
+                name_cn: "第一集".to_string(),
+            },
+            Episode {
+                sort: 12,
+                name: "Episode 12".to_string(),
+                name_cn: "第十二集".to_string(),
+            },
+        ];
+
+        let subject = Subject {
+            id: 123,
+            name: "Test Anime".to_string(),
+            name_cn: "测试动画".to_string(),
+            air_date: Some("2023-01-01".to_string()),
+        };
+
+        let eps = Episodes::new(episodes, &subject);
+        let formatted = eps.formatted_names();
+
+        assert_eq!(formatted[0], "ep01 - 第一集");
+        assert_eq!(formatted[1], "ep12 - 第十二集");
+    }
+
+    #[test]
+    fn test_empty_search() {
+        let result = search_subjects("");
+        assert!(result.is_err());
+        match result {
+            Err(BangumiError::InvalidInput(_)) => {}
+            _ => panic!("Expected InvalidInput error"),
+        }
+    }
+
+    #[test]
+    fn test_simplify_search_keywords_trims_trailing_punctuation() {
+        let simplified = simplify_search_keywords("Kage no Jitsuryokusha ni Naritakute!");
+        assert_eq!(simplified, "Kage no Jitsuryokusha ni Naritakute");
+    }
+
+    #[test]
+    fn test_simplify_search_keywords_collapses_spaces() {
+        let simplified = simplify_search_keywords("  Foo   Bar ！？ ");
+        assert_eq!(simplified, "Foo Bar");
+    }
+
+    #[test]
+    fn pages_follow_actual_size_and_stop_at_total() {
+        let mut requested = Vec::new();
+        let result = fetch_pages(|offset| {
+            requested.push(offset);
+            let data = (offset..(offset + 100).min(205))
+                .map(|n| Episode {
+                    sort: n as u64 + 1,
+                    name: String::new(),
+                    name_cn: String::new(),
+                })
+                .collect();
+            Ok(EpisodeResponse { total: 205, data })
+        })
+        .unwrap();
+        assert_eq!(requested, [0, 100, 200]);
+        assert_eq!(result.last().unwrap().sort, 205);
+    }
+
+    #[test]
+    fn empty_page_is_not_a_complete_series() {
+        assert!(
+            fetch_pages(|_| Ok(EpisodeResponse {
+                total: 12,
+                data: vec![]
+            }))
+            .is_err()
+        );
+        assert!(
+            fetch_pages(|_| Ok(EpisodeResponse {
+                total: 0,
+                data: vec![]
+            }))
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn no_hits_retry_once_but_rate_limit_does_not() {
+        let mut calls = Vec::new();
+        search_with("测试！", |q| {
+            calls.push(q.to_owned());
+            Ok(vec![])
+        })
+        .unwrap();
+        assert_eq!(calls, ["测试！", "测试"]);
+        let mut attempts = 0;
+        assert!(matches!(
+            search_with("测试！", |_| {
+                attempts += 1;
+                Err(BangumiError::RateLimit)
+            }),
+            Err(BangumiError::RateLimit)
+        ));
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    #[ignore = "使用真实 Bangumi 网络接口"]
+    fn live_metadata() {
+        let list = search_subjects("葬送的芙莉莲").unwrap();
+        let show = list.iter().find(|s| s.id == 400602).unwrap();
+        assert_eq!(get_episodes(show).unwrap().items.len(), 28);
+        let long = Subject {
+            id: 975,
+            name: "One Piece".into(),
+            name_cn: String::new(),
+            air_date: None,
+        };
+        let episodes = get_episodes(&long).unwrap();
+        println!("{} episodes", episodes.items.len());
+        assert!(episodes.items.len() > 100);
+        assert!(episodes.items[100].sort > episodes.items[99].sort);
+    }
+}
