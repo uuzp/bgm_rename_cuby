@@ -1,22 +1,19 @@
 [package]
 name = "cuby"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+rust-version = "1.88"
 
 [features]
 default = ["icon"]
 icon = []
-
 
 [dependencies]
 miniserde = "0.1.45"
 
 [target.'cfg(not(windows))'.dependencies]
 fltk = { version = "1.5.22", default-features = false, features = [
-    "fltk-bundled",
-    "single-threaded"
+    "fltk-bundled"
 ] }
 native-tls = { version = "0.2.14", default-features = true }
 
@@ -24,8 +21,7 @@ native-tls = { version = "0.2.14", default-features = true }
 fltk = { version = "1.5.22", default-features = false, features = [
     "fltk-bundled",
     "no-gdiplus",
-    "no-pango",
-    "single-threaded"
+    "no-pango"
 ] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Registry", "Win32_Networking_WinHttp"] }
 

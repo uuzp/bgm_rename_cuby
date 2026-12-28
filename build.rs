@@ -9,15 +9,14 @@ fn main() {
         if let Ok(output) = std::process::Command::new("pkg-config")
             .args(["--libs", "cairo", "gobject-2.0", "pangocairo"])
             .output()
+            && output.status.success()
         {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for token in stdout.split_whitespace() {
-                    if let Some(path) = token.strip_prefix("-L") {
-                        println!("cargo:rustc-link-search=native={}", path);
-                    } else if let Some(lib) = token.strip_prefix("-l") {
-                        println!("cargo:rustc-link-lib={}", lib);
-                    }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for token in stdout.split_whitespace() {
+                if let Some(path) = token.strip_prefix("-L") {
+                    println!("cargo:rustc-link-search=native={}", path);
+                } else if let Some(lib) = token.strip_prefix("-l") {
+                    println!("cargo:rustc-link-lib={}", lib);
                 }
             }
         }
@@ -25,7 +24,9 @@ fn main() {
 
     if std::env::var_os("CARGO_FEATURE_ICON").is_some() {
         let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
-        let p1 = std::path::Path::new(&manifest_dir).join("images").join("ico.rc");
+        let p1 = std::path::Path::new(&manifest_dir)
+            .join("images")
+            .join("ico.rc");
         let p2 = std::path::Path::new(&manifest_dir)
             .join("..")
             .join("images")

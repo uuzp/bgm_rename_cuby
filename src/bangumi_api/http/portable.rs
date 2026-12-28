@@ -37,7 +37,7 @@ pub(in crate::bangumi_api) fn https_get_text(
         }
     }
 
-    { Err(BangumiError::Network("重定向次数过多".into())) }
+    Err(BangumiError::Network("重定向次数过多".into()))
 }
 
 fn https_get_bytes(
