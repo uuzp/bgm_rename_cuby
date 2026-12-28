@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="144" viewBox="0 0 200 144">
+  <defs>
+    <linearGradient id="back" x2="0" y2="1"><stop stop-color="#85B9FF"/><stop offset="1" stop-color="#5285EE"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#ABE6FF"/><stop offset="1" stop-color="#69B3FF"/></linearGradient>
+    <linearGradient id="disc" x2="1" y2="1"><stop stop-color="#7191FF"/><stop offset="1" stop-color="#4068DE"/></linearGradient>
+  </defs>
+  <ellipse cx="100" cy="124" rx="73" ry="7" fill="#EDF3FF"/>
+  <circle cx="99" cy="70" r="62" fill="#F1F7FF"/>
+  <path d="M22 79c2-32 27-54 52-59M151 34c15 10 25 26 26 44" fill="none" stroke="#D7E7FF" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 7"/>
+  <path fill="url(#back)" d="M37 47q0-9 9-9h29q6 0 11 6l6 7h54q9 0 9 9v52q0 10-10 10H54q-10 0-11-10z"/>
+  <g transform="rotate(-11 101 68)">
+    <rect x="65" y="28" width="81" height="72" rx="7" fill="#D0E2FF"/>
+    <rect x="62" y="23" width="81" height="73" rx="7" fill="#FFFFFF" stroke="#C2D9FF" stroke-width="1.6"/>
+    <rect x="69" y="30" width="67" height="49" rx="4" fill="url(#disc)"/>
+    <path d="M75 37h56M75 72h56" stroke="#C2DCFF" stroke-width="4" stroke-dasharray="7 5"/>
+    <path fill="white" d="M97 46q0-2 2-1l14 8q2 1 0 3l-14 8q-2 1-2-1z"/>
+  </g>
+  <path d="M44 111L51 75Q52 69 60 69h36q5 0 10-5l4-4q4-4 10-4h37q9 0 7 10l-10 46q-2 10-12 10H53q-11 0-9-11Z" fill="url(#front)" stroke="#69AFFF" stroke-width="1.5"/>
+  <path d="M54 74q1-3 7-3h35q7 0 12-5l5-5q3-3 9-3h34" fill="none" stroke="#D9F6FF" stroke-width="3" stroke-linecap="round"/>
+  <path d="M84 90v5m30-5v5M94 94q5 7 10 0" fill="none" stroke="#275693" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M74 99h6m38 0h6" stroke="#FFF" stroke-opacity=".62" stroke-width="4" stroke-linecap="round"/>
+  <path d="M160 14q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10M29 88q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8" fill="#77C9FF"/>
+  <path d="M49 10q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8" fill="#FFC977"/>
+  <circle cx="177" cy="89" r="3.5" fill="#9FADFF"/><circle cx="27" cy="55" r="3" fill="#93DEEE"/>
+</svg>

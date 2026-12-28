@@ -1,14 +1,15 @@
 use fltk::dialog;
 
-use fltk::{
-    app, browser::HoldBrowser, button::Button, enums, frame::Frame, group::Flex, input::Input,
-    menu::MenuButton, misc::Progress, prelude::*, window::Window,
-};
+use fltk::{app, frame::Frame, group::Flex, input::Input, prelude::*, window::Window};
 
 use crate::{bangumi_api, cli::CliArgs, platform, queue::Queue, task::Report, transfer::History};
+mod chrome;
+mod header;
+mod icons;
 mod layout;
 mod library;
 mod tasks;
+mod theme;
 
 #[derive(Clone)]
 enum Message {
@@ -16,6 +17,8 @@ enum Message {
     Logout,
     About,
     Exit,
+    Minimize,
+    ToggleMaximize,
     ChooseTarget,
     ChooseSource,
     Search,
@@ -71,12 +74,12 @@ struct Cuby {
     app: app::App,
     sender: app::Sender<Message>,
     wind: Window,
-    list_nav_btn: Button,
-    task_nav_btn: Button,
+    header: header::Header,
+    paths: header::Paths,
     list_page: Flex,
     tasks: layout::TaskPanel,
-    file_browser: HoldBrowser,
-    search_browser: HoldBrowser,
+    files: layout::List,
+    results: layout::List,
     search_input: Input,
     info_frame: Frame,
     receiver: app::Receiver<Message>,
@@ -101,6 +104,7 @@ enum PageKind {
 pub fn run(args: CliArgs) {
     let mut ui = Cuby::new();
     ui.anime_path = args.anime_path.unwrap_or_default();
+    ui.paths.update(&ui.base_path, &ui.anime_path);
     if let Some(source) = args.base_path {
         ui.load_source(source);
     }
@@ -118,6 +122,15 @@ pub fn run(args: CliArgs) {
 impl Cuby {
     fn handle(&mut self, msg: Message) {
         match msg {
+            Message::Minimize => self.wind.iconize(),
+            Message::ToggleMaximize => {
+                if self.wind.maximize_active() {
+                    self.wind.un_maximize();
+                } else {
+                    self.wind.maximize();
+                }
+                self.wind.redraw();
+            }
             Message::Exit if self.queue.busy() => {
                 self.show_page(PageKind::Task);
                 dialog::message_default(
@@ -141,8 +154,14 @@ impl Cuby {
             Message::Start => self.enqueue(),
             Message::ShowListPage => self.show_page(PageKind::List),
             Message::ShowTaskPage => self.show_page(PageKind::Task),
-            Message::FileBrowserPush => self.set_info(&format!("@ {}", self.base_path)),
-            Message::SearchBrowserPush => self.set_info(&format!("@ {}", self.anime_path)),
+            Message::FileBrowserPush => self.set_info("上下拖动本地文件，调整与右侧剧集的对应顺序"),
+            Message::SearchBrowserPush => match self.ui_mode {
+                UiMode::SearchResults { .. } => {
+                    self.set_info("双击加载剧集，右键打开 Bangumi 网页")
+                }
+                UiMode::EpisodeList { .. } => self.set_info("请逐行核对左侧文件与右侧集名"),
+                UiMode::Idle => self.set_info("在搜索框输入番名，查找 Bangumi 条目"),
+            },
             Message::TaskBrowserPush => self.select_task(),
             Message::TaskBrowserRightClick { x, y } => self.task_menu(x, y),
             Message::SearchBrowserDoubleClick => self.load_episodes(),
@@ -178,6 +197,7 @@ impl Cuby {
 
     fn set_info(&mut self, message: &str) {
         self.info_frame.set_label(message);
+        self.info_frame.set_tooltip(message);
     }
 }
 

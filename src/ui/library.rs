@@ -24,7 +24,8 @@ impl Cuby {
         if let Some(target) = choose_folder("选择目标目录（A）") {
             self.show_page(super::PageKind::List);
             self.anime_path = target;
-            self.set_info(&format!("@ {}", self.anime_path));
+            self.paths.update(&self.base_path, &self.anime_path);
+            self.set_info("已选择目标目录");
         }
     }
 
@@ -38,14 +39,16 @@ impl Cuby {
     fn reset_search(&mut self) {
         self.request_id += 1;
         self.ui_mode = UiMode::Idle;
-        self.search_browser.clear();
+        self.results.clear("搜索番名，双击结果加载剧集");
+        self.results.update_title("番剧搜索");
     }
 
     pub(super) fn load_source(&mut self, source: String) {
         self.show_page(super::PageKind::List);
         self.reset_search();
-        self.file_browser.clear();
+        self.files.clear("当前目录没有可处理的视频");
         self.base_path = source;
+        self.paths.update(&self.base_path, &self.anime_path);
         let path = Path::new(&self.base_path);
         let folder = path
             .file_name()
@@ -56,12 +59,16 @@ impl Cuby {
         match files::videos(path) {
             Ok(files) => {
                 for file in files {
-                    self.file_browser.add(&file);
+                    self.files.add(&file);
                 }
-                self.set_info(&format!("@ {}", self.base_path));
+                self.set_info(&format!(
+                    "已载入 {} 个视频，请搜索番剧并选择对应条目",
+                    self.files.browser.size()
+                ));
             }
             Err(e) => self.set_info(&format!("读取源目录失败：{e}")),
         }
+        self.files.update_title("本地文件");
     }
 
     pub(super) fn search(&mut self) {
@@ -72,7 +79,7 @@ impl Cuby {
             self.set_info("请输入搜索关键词");
             return;
         }
-        self.search_browser.add("搜索中…");
+        self.results.clear("正在搜索 Bangumi…");
         self.set_info(&format!("正在搜索：{query}"));
         let sender = self.sender;
         let request = self.request_id;
@@ -83,20 +90,22 @@ impl Cuby {
     }
 
     pub(super) fn show_results(&mut self, result: Result<Vec<Subject>, String>) {
-        self.search_browser.clear();
+        self.results.clear("搜索番名，双击结果加载剧集");
+        self.results.update_title("番剧搜索");
         match result {
             Err(e) => self.set_info(&format!("搜索失败：{e}")),
             Ok(subjects) if subjects.is_empty() => self.set_info("未找到相关番剧，请更换关键词"),
             Ok(subjects) => {
                 for subject in &subjects {
                     if subject.name_cn.is_empty() {
-                        self.search_browser.add(&subject.name);
+                        self.results.add(&subject.name);
                     } else {
-                        self.search_browser
+                        self.results
                             .add(&format!("{} ({})", subject.name_cn, subject.name));
                     }
                 }
                 self.set_info(&format!("找到 {} 个结果，双击加载剧集", subjects.len()));
+                self.results.update_title("搜索结果");
                 self.ui_mode = UiMode::SearchResults { subjects };
             }
         }
@@ -106,7 +115,7 @@ impl Cuby {
         let UiMode::SearchResults { subjects } = &self.ui_mode else {
             return None;
         };
-        let index = (self.search_browser.value() as usize).checked_sub(1)?;
+        let index = (self.results.browser.value() as usize).checked_sub(1)?;
         subjects.get(index)
     }
 
@@ -146,15 +155,16 @@ impl Cuby {
                 self.set_info("未找到正篇剧集，请选择其他条目")
             }
             Ok(episodes) => {
-                self.search_browser.clear();
+                self.results.clear("");
                 for name in episodes.formatted_names() {
-                    self.search_browser.add(&files::clean_filename(&name));
+                    self.results.add(&files::clean_filename(&name));
                 }
                 self.set_info(&format!(
                     "《{}》共 {} 集，请核对两列的对应顺序",
                     subject.display_name(),
                     episodes.items.len()
                 ));
+                self.results.update_title("剧集列表");
                 self.ui_mode = UiMode::EpisodeList { subject, episodes };
             }
         }
@@ -171,8 +181,8 @@ impl Cuby {
         let UiMode::EpisodeList { subject, episodes } = &self.ui_mode else {
             return Err("请先搜索并双击选择番剧".into());
         };
-        let videos = (1..=self.file_browser.size())
-            .map(|i| self.file_browser.text(i))
+        let videos = (1..=self.files.browser.size())
+            .map(|i| self.files.browser.text(i))
             .collect::<Option<Vec<_>>>()
             .ok_or("文件列表已改变，请重新选择源目录")?;
         if videos.is_empty() {

@@ -7,6 +7,11 @@ use crate::{
 };
 use fltk::{dialog, prelude::*};
 
+// 和原有零位小数格式一致，但不把浮点格式化代码带进发布文件。
+fn display_percent(percent: f64) -> u32 {
+    percent.round_ties_even() as u32
+}
+
 impl Cuby {
     pub(super) fn enqueue(&mut self) {
         match self.build_task() {
@@ -71,7 +76,7 @@ impl Cuby {
     }
 
     pub(super) fn select_task(&mut self) {
-        let index = (self.tasks.browser.value() as usize).checked_sub(1);
+        let index = (self.tasks.list.browser.value() as usize).checked_sub(1);
         self.focused_task_id = index
             .and_then(|i| self.queue.entries().get(i))
             .map(|e| e.id);
@@ -150,11 +155,8 @@ impl Cuby {
         let selection = entries
             .iter()
             .position(|entry| Some(entry.id) == self.focused_task_id);
-        if entries.is_empty() || self.tasks.browser.size() as usize > entries.len() {
-            self.tasks.browser.clear();
-        }
-        if entries.is_empty() {
-            self.tasks.browser.add("当前还没有排队任务");
+        if entries.is_empty() || self.tasks.list.browser.size() as usize > entries.len() {
+            self.tasks.list.browser.clear();
         }
         for (index, entry) in entries.iter().enumerate() {
             let row = index as i32 + 1;
@@ -166,18 +168,19 @@ impl Cuby {
                 entry.done,
                 entry.task.videos.len()
             );
-            if row > self.tasks.browser.size() {
-                self.tasks.browser.add(&line);
-            } else if self.tasks.browser.text(row).as_deref() != Some(&line) {
-                self.tasks.browser.set_text(row, &line);
+            if row > self.tasks.list.browser.size() {
+                self.tasks.list.add(&line);
+            } else if self.tasks.list.browser.text(row).as_deref() != Some(&line) {
+                self.tasks.list.browser.set_text(row, &line);
             }
         }
 
+        self.tasks.list.update_title("任务队列");
         let entry = selection.map(|i| &entries[i]);
         if let Some(i) = selection {
             let row = i as i32 + 1;
-            if self.tasks.browser.value() != row {
-                self.tasks.browser.select(row);
+            if self.tasks.list.browser.value() != row {
+                self.tasks.list.browser.select(row);
             }
         }
         for (button, enabled) in [
@@ -197,30 +200,54 @@ impl Cuby {
                 button.deactivate();
             }
         }
+
         let Some(entry) = entry else {
-            self.tasks.progress.set_value(0.);
-            self.tasks.progress.set_label("0%");
-            self.tasks.status.set_label("状态：空闲");
-            self.tasks
-                .detail
-                .set_label("在列表页点击「开始」添加任务。");
+            self.tasks.summary.hide();
+            self.tasks.page.layout();
             return;
         };
+        if !self.tasks.summary.visible() {
+            self.tasks.summary.show();
+            self.tasks.page.layout();
+        }
         let count = entry.task.videos.len();
         let percent = 100. * entry.done as f64 / count.max(1) as f64;
         self.tasks.progress.set_value(percent);
-        self.tasks.progress.set_label(&format!("{percent:.0}%"));
-        self.tasks
-            .status
-            .set_label(&format!("状态：{}", entry.status.label()));
-        self.tasks.detail.set_label(&format!(
-            "任务：{}\n进度：{}/{}\n源目录：{}\n目标目录：{}\n说明：{}",
-            entry.task.title,
+        let color = match entry.status {
+            Status::Completed => super::theme::GREEN,
+            Status::Failed | Status::Partial => fltk::enums::Color::from_hex(0xC46135),
+            _ => super::theme::BLUE,
+        };
+        self.tasks.progress.set_selection_color(color);
+        self.tasks.status.set_label_color(color);
+        self.tasks.status.set_label(&format!(
+            "{}    ·    {} / {}   ({}%)     {}",
+            entry.status.label(),
             entry.done,
             count,
+            display_percent(percent),
+            entry.task.title
+        ));
+        let details = format!(
+            "{}\n{}\n{}",
             entry.task.source.display(),
             entry.task.target.display(),
             entry.detail
-        ));
+        );
+        self.tasks.detail.set_label(&details);
+        self.tasks.detail.set_tooltip(&details);
+    }
+}
+
+#[test]
+fn percent_label_preserves_rounding() {
+    for total in 1..=128 {
+        for done in 0..=total {
+            let percent = 100.0 * done as f64 / total as f64;
+            assert_eq!(
+                display_percent(percent).to_string(),
+                format!("{percent:.0}")
+            );
+        }
     }
 }

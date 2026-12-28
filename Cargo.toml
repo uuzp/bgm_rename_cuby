@@ -1,6 +1,6 @@
 [package]
 name = "cuby"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.88"
 
@@ -10,6 +10,8 @@ icon = []
 
 [dependencies]
 miniserde = "0.1.45"
+# 与 fltk 共用底层绑定，只加载内嵌矢量图标，不注册通用图片解码器。
+fltk-sys = "1.5.22"
 
 [target.'cfg(not(windows))'.dependencies]
 fltk = { version = "1.5.22", default-features = false, features = [
@@ -23,10 +25,19 @@ fltk = { version = "1.5.22", default-features = false, features = [
     "no-gdiplus",
     "no-pango"
 ] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Registry", "Win32_Networking_WinHttp"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 embed-resource = "3.0.6"
+png = "0.18"
+flate2 = "1"
 
 [profile.release]
 strip = true
