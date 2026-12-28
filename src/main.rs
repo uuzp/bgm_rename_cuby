@@ -185,6 +185,37 @@ enum PageKind {
     Task,
 }
 
+fn style_nav_button(button: &mut Button, active: bool) {
+    button.clear_visible_focus();
+    button.set_label_size(16);
+    button.set_label_color(enums::Color::from_hex_str("#31404D").unwrap());
+
+    if active {
+        button.set_frame(enums::FrameType::RFlatBox);
+        button.set_color(enums::Color::from_hex_str("#F7FBFF").unwrap());
+    } else {
+        button.set_frame(enums::FrameType::FlatBox);
+        button.set_color(enums::Color::from_hex_str("#E8E8E8").unwrap());
+        button.set_label_color(enums::Color::from_hex_str("#55636F").unwrap());
+    }
+}
+
+fn style_toolbar_button(button: &mut Button) {
+    button.clear_visible_focus();
+    button.set_frame(enums::FrameType::ThinUpBox);
+    button.set_color(enums::Color::from_hex_str("#EFEFEF").unwrap());
+    button.set_label_color(enums::Color::from_hex_str("#2D3944").unwrap());
+    button.set_label_size(14);
+}
+
+fn style_toolbar_menu(button: &mut MenuButton) {
+    button.clear_visible_focus();
+    button.set_frame(enums::FrameType::ThinUpBox);
+    button.set_color(enums::Color::from_hex_str("#EFEFEF").unwrap());
+    button.set_label_color(enums::Color::from_hex_str("#2D3944").unwrap());
+    button.set_label_size(14);
+}
+
 #[derive(Clone)]
 struct FileOperationReport {
     successful_links: usize,
@@ -549,18 +580,87 @@ impl Cuby {
             .with_size(1200, 600)
             .with_label("BGM Rename Cuby");
 
-        let mut shell = Flex::default_fill().row();
+        let mut shell = Flex::default_fill().column();
         shell.set_margin(0);
         shell.set_pad(0);
 
+        let sender_menu = sender.clone();
+        let mut top_bar = Flex::default().row();
+        top_bar.set_margin(4);
+        top_bar.set_pad(8);
+
+        let mut menu_group = Flex::default().row();
+        menu_group.set_margin(0);
+        menu_group.set_pad(0);
+        let mut menu_btn = MenuButton::default().with_label("菜单");
+        menu_btn.add_choice("注册");
+        menu_btn.add_choice("注销");
+        menu_btn.add_choice("关于");
+        menu_btn.add_choice("退出");
+        style_toolbar_menu(&mut menu_btn);
+        menu_btn.set_callback(move |m| match m.choice().unwrap().as_str() {
+            "注册" => sender_menu.send(Message::Register),
+            "注销" => sender_menu.send(Message::Logout),
+            "关于" => sender_menu.send(Message::About),
+            "退出" => sender_menu.send(Message::Exit),
+            _ => (),
+        });
+        menu_group.fixed(&menu_btn, 74);
+        menu_group.end();
+
+        let mut path_group = Flex::default().row();
+        path_group.set_margin(0);
+        path_group.set_pad(6);
+        let mut btn_b = Button::default().with_label("|🌀|");
+        btn_b.emit(sender.clone(), Message::ButtonB);
+        style_toolbar_button(&mut btn_b);
+        let mut btn_a = Button::default().with_label("|🎬|");
+        btn_a.emit(sender.clone(), Message::ButtonA);
+        style_toolbar_button(&mut btn_a);
+        path_group.fixed(&btn_b, 52);
+        path_group.fixed(&btn_a, 52);
+        path_group.end();
+
+        let mut search_group = Flex::default().row();
+        search_group.set_margin(0);
+        search_group.set_pad(6);
+        let mut search_input = Input::default();
+        search_input.set_frame(enums::FrameType::DownBox);
+        search_input.set_text_size(14);
+        let mut search_btn = Button::default().with_label("🔍");
+        search_btn.emit(sender.clone(), Message::Search);
+        style_toolbar_button(&mut search_btn);
+        search_group.fixed(&search_input, 360);
+        search_group.fixed(&search_btn, 58);
+        search_group.end();
+
+        let _left_gap = Frame::default();
+        top_bar.fixed(&menu_group, 74);
+        let _mid_gap = Frame::default();
+        top_bar.fixed(&path_group, 110);
+        let _right_gap = Frame::default();
+        top_bar.fixed(&search_group, 424);
+        let _bar_fill = Frame::default();
+        top_bar.end();
+
+        let mut body_shell = Flex::default_fill().row();
+        body_shell.set_margin(0);
+        body_shell.set_pad(0);
+
         let mut nav_col = Flex::default().column();
-        nav_col.set_margin(6);
-        nav_col.set_pad(8);
+        nav_col.set_margin(0);
+        nav_col.set_pad(0);
+        nav_col.set_frame(enums::FrameType::FlatBox);
+        nav_col.set_color(enums::Color::from_hex_str("#DCDCDC").unwrap());
+        let top_spacer = Frame::default();
 
         let mut list_nav_btn = Button::default().with_label("列\n表");
         list_nav_btn.emit(sender.clone(), Message::ShowListPage);
         let mut task_nav_btn = Button::default().with_label("任\n务");
         task_nav_btn.emit(sender.clone(), Message::ShowTaskPage);
+        style_nav_button(&mut list_nav_btn, true);
+        style_nav_button(&mut task_nav_btn, false);
+        nav_col.fixed(&top_spacer, 22);
         nav_col.fixed(&list_nav_btn, 92);
         nav_col.fixed(&task_nav_btn, 92);
         nav_col.end();
@@ -568,43 +668,8 @@ impl Cuby {
         let content_group = Group::default_fill();
 
         let mut list_page = Flex::default_fill().column();
-        list_page.set_margin(8);
-        list_page.set_pad(8);
-
-        // 上区域：菜单按钮、按钮B、按钮A、搜索框和搜索按钮
-        let mut top_flex = Flex::default().row();
-
-        let sender_menu = sender.clone();
-        
-        let mut menu_btn = MenuButton::default().with_label("菜单");
-        menu_btn.add_choice("注册");
-        menu_btn.add_choice("注销");
-        menu_btn.add_choice("关于");
-        menu_btn.add_choice("退出");
-        menu_btn.set_callback(move |m| {
-            match m.choice().unwrap().as_str() {
-                "注册" => sender_menu.send(Message::Register),
-                "注销" => sender_menu.send(Message::Logout),
-                "关于" => sender_menu.send(Message::About),
-                "退出" => sender_menu.send(Message::Exit),
-                _ => (),
-            }
-        });
-        
-        let mut btn_b = Button::default().with_label("|🌀|");
-        btn_b.emit(sender.clone(), Message::ButtonB);
-        let mut btn_a = Button::default().with_label("|🎬|");
-        btn_a.emit(sender.clone(), Message::ButtonA);
-        
-        let mut search_input = Input::default(); 
-        let mut search_btn = Button::default().with_label("🔍");
-        search_btn.emit(sender.clone(), Message::Search);
-
-        top_flex.fixed(&search_input, 345); 
-        top_flex.fixed(&search_btn, 50);
-        top_flex.fixed(&menu_btn, 60);
-        top_flex.end();
-        list_page.fixed(&top_flex, 30);
+        list_page.set_margin(0);
+        list_page.set_pad(4);
         
         // 中区域：文件列表和搜索列表
         let mut mid_flex = Flex::default().row();
@@ -668,13 +733,12 @@ impl Cuby {
         bottom_flex.fixed(&right_margin, 5);
         bottom_flex.end();
 
-        list_page.fixed(&top_flex, 30);
         list_page.fixed(&bottom_flex, 30);
         list_page.end();
 
         let mut task_page = Flex::default_fill().column();
-        task_page.set_margin(12);
-        task_page.set_pad(10);
+        task_page.set_margin(2);
+        task_page.set_pad(6);
 
         let mut task_header = Frame::default().with_label("任务队列");
         task_header.set_align(enums::Align::Left | enums::Align::Inside);
@@ -742,12 +806,13 @@ impl Cuby {
         task_page.end();
 
         task_page.hide();
-        list_nav_btn.set_color(enums::Color::from_hex_str("#D8F0FF").unwrap());
-        task_nav_btn.set_color(enums::Color::from_hex_str("#EAEAEA").unwrap());
 
         content_group.end();
 
-        shell.fixed(&nav_col, 64);
+        body_shell.fixed(&nav_col, 50);
+        body_shell.end();
+
+        shell.fixed(&top_bar, 40);
         shell.end();
 
         wind.resizable(&shell);
@@ -955,14 +1020,14 @@ impl Cuby {
             PageKind::List => {
                 self.list_page.show();
                 self.task_page.hide();
-                self.list_nav_btn.set_color(enums::Color::from_hex_str("#D8F0FF").unwrap());
-                self.task_nav_btn.set_color(enums::Color::from_hex_str("#EAEAEA").unwrap());
+                style_nav_button(&mut self.list_nav_btn, true);
+                style_nav_button(&mut self.task_nav_btn, false);
             }
             PageKind::Task => {
                 self.list_page.hide();
                 self.task_page.show();
-                self.list_nav_btn.set_color(enums::Color::from_hex_str("#EAEAEA").unwrap());
-                self.task_nav_btn.set_color(enums::Color::from_hex_str("#D8F0FF").unwrap());
+                style_nav_button(&mut self.list_nav_btn, false);
+                style_nav_button(&mut self.task_nav_btn, true);
             }
         }
     }
