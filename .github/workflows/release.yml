@@ -67,6 +67,7 @@ jobs:
     if: needs.prepare.outputs.run_id == '' && needs.prepare.outputs.published != 'true'
     name: Test and build (${{ matrix.asset }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -77,12 +78,16 @@ jobs:
           - os: ubuntu-24.04
             binary: cuby
             asset: cuby-linux-x86_64
-          - os: macos-26-intel
+          - os: macos-15-intel
             binary: cuby
             asset: cuby-macos-x86_64
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Apple Silicon target
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -102,11 +107,13 @@ jobs:
           mkdir dist
           cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
       # 同一套 Xcode SDK 生成两个独立的 macOS 可执行文件。
-      - name: Build Apple Silicon binary and verify both slices
+      - name: Build Apple Silicon binary
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: cargo build --locked --release --target aarch64-apple-darwin
+      - name: Verify both Mac architectures
         if: runner.os == 'macOS'
         run: |
-          rustup target add aarch64-apple-darwin
-          cargo build --locked --release --target aarch64-apple-darwin
           cp target/aarch64-apple-darwin/release/cuby dist/cuby-macos-arm64
           lipo dist/cuby-macos-x86_64 -verify_arch x86_64
           lipo dist/cuby-macos-arm64 -verify_arch arm64
