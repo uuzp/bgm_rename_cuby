@@ -26,9 +26,6 @@ jobs:
           - os: macos-15-intel
             binary: cuby
             asset: cuby-macos-x86_64
-          - os: macos-15
-            binary: cuby
-            asset: cuby-macos-arm64
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -50,15 +47,23 @@ jobs:
         run: |
           mkdir dist
           cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+      # 同一套 Xcode SDK 生成两个独立的 macOS 可执行文件。
+      - name: Build Apple Silicon binary and verify both slices
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/release/cuby dist/cuby-macos-arm64
+          lipo dist/cuby-macos-x86_64 -verify_arch x86_64
+          lipo dist/cuby-macos-arm64 -verify_arch arm64
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          name: ${{ runner.os }}
+          path: dist/
           if-no-files-found: error
 
   release:
-    name: Publish tagged version
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Verify packages and publish tags
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -71,17 +76,20 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Verify and publish without deleting existing releases
+      - name: Verify architectures
+        run: |
+          file dist/*
+          file dist/cuby-linux-x86_64 | grep -q 'ELF 64-bit.*x86-64'
+          file dist/cuby-macos-arm64 | grep -q 'Mach-O 64-bit.*arm64'
+          file dist/cuby-macos-x86_64 | grep -q 'Mach-O 64-bit.*x86_64'
+          file dist/cuby-windows-x86_64.exe | grep -q 'PE32+.*x86-64'
+      - name: Publish new release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           test "v$version" = "$GITHUB_REF_NAME"
-          file dist/*
-          file dist/cuby-linux-x86_64 | grep -q 'ELF 64-bit.*x86-64'
-          file dist/cuby-macos-arm64 | grep -q 'Mach-O 64-bit.*arm64'
-          file dist/cuby-macos-x86_64 | grep -q 'Mach-O 64-bit.*x86_64'
-          file dist/cuby-windows-x86_64.exe | grep -q 'PE32+.*x86-64'
           git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents)' > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
