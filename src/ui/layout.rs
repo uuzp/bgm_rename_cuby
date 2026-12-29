@@ -47,7 +47,7 @@ impl Cuby {
         let preview = super::preview::Preview::new(sender);
         body.end();
 
-        let (footer, info_frame, start) = footer(sender);
+        let (footer, info_frame, start, confirm) = footer(sender);
         list_page.fixed(&footer, 70);
         list_page.end();
         let mut tasks = task_panel(sender);
@@ -81,6 +81,7 @@ impl Cuby {
             columns,
             preview,
             start,
+            confirm,
             tasks,
             files,
             results,
@@ -397,7 +398,7 @@ fn results_card(sender: app::Sender<Message>) -> (List, Input) {
     (results, input)
 }
 
-fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button) {
+fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button, Button) {
     let mut footer = Flex::default().column();
     footer.set_frame(FrameType::FlatBox);
     footer.set_color(PAPER);
@@ -424,17 +425,23 @@ fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button) {
             Align::Left,
         );
     });
-    let mut start = button("配对预览", true, Some(icons::icon(icons::PLAY, PAPER, 18)));
-    start.set_callback(move |_| {
-        // 同一个位置会从预览切换成执行，双击的第二下不能直接入队。
-        if app::event() != Event::Released || !app::event_clicks() {
-            sender.send(Message::Start);
-        }
-    });
-    bar.fixed(&start, 138);
+    // 请求可能在鼠标按下与松开之间完成。两个动作分属独立按钮，旧回调永远不执行整理。
+    let mut action = |label: &str, message: Message| {
+        let mut b = button(label, true, Some(icons::icon(icons::PLAY, PAPER, 18)));
+        b.set_callback(move |button| {
+            if button.visible_r() && (app::event() != Event::Released || !app::event_clicks()) {
+                sender.send(message.clone());
+            }
+        });
+        bar.fixed(&b, 138);
+        b
+    };
+    let start = action("配对预览", Message::OpenPreview);
+    let mut confirm = action("确认整理", Message::Confirm);
+    confirm.hide();
     bar.end();
     footer.end();
-    (footer, status, start)
+    (footer, status, start, confirm)
 }
 
 pub(super) struct TaskPanel {
@@ -475,15 +482,17 @@ fn task_panel(sender: app::Sender<Message>) -> TaskPanel {
         "在「文件整理」页确认配对后添加任务",
         false,
     );
-    tasks.browser.handle(move |_, event| {
-        if event == Event::Push {
-            sender.send(if app::event_button() == 3 {
-                Message::TaskBrowserRightClick {
-                    x: app::event_x(),
-                    y: app::event_y(),
-                }
-            } else {
-                Message::TaskBrowserPush
+    tasks.browser.set_trigger(CallbackTrigger::Changed);
+    tasks
+        .browser
+        .set_callback(move |b| sender.send(Message::SelectTask(b.value())));
+    tasks.browser.super_handle_first(true);
+    tasks.browser.handle(move |b, event| {
+        if event == Event::Push && app::event_button() == 3 {
+            sender.send(Message::SelectTask(b.value()));
+            sender.send(Message::TaskBrowserRightClick {
+                x: app::event_x(),
+                y: app::event_y(),
             });
         }
         false

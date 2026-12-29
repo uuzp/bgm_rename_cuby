@@ -7,6 +7,10 @@ fn pasted_paths_keep_spaces_and_unc_prefix() {
     let unc = r"\\nas\番剧 下载\星空\";
     assert_eq!(path_text(&format!("  \"{unc}\"\r\n")), unc);
     let relative = "下载 目录";
+    assert_eq!(path_text("动画　"), "动画　");
+    assert_eq!(path_text("  \"动画　\"\r\n"), "动画　");
+    #[cfg(unix)]
+    assert_eq!(path_text(" 目录 "), " 目录 ");
     assert_eq!(
         absolute(&format!("\"{relative}\""), Directory::Source).unwrap(),
         std::path::absolute(relative).unwrap()

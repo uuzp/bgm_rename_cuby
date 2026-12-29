@@ -68,6 +68,18 @@ fn preview_to_queue() {
     select(&mut ui, "未编号.mkv");
     ui.preview.input.set_value("2");
     assert!(ui.build_task().is_err(), "未应用的输入不得直接提交");
+    let editing = ui.preview.selected;
+    for msg in [
+        Message::SelectPair(0),
+        Message::PairBy(Strategy::Order),
+        Message::BackToFiles,
+    ] {
+        ui.handle(msg);
+        assert!(ui.preview.panel.visible());
+        assert_eq!(ui.preview.selected, editing);
+        assert_eq!(ui.preview.input.value(), "2");
+        assert!(ui.build_task().is_err());
+    }
     ui.handle(Message::AssignPair);
     // 仅改目标目录不能丢掉刚才的跳过和手动指定。
     ui.load_paths(crate::cli::CliArgs {
@@ -77,15 +89,19 @@ fn preview_to_queue() {
     assert_eq!(ui.build_task().unwrap().pairs.len(), 4);
     ui.handle(Message::BackToFiles);
     assert!(ui.build_task().is_err());
+    ui.handle(Message::Confirm);
+    assert!(!ui.queue.busy());
     ui.files.browser.move_item(1, 6);
-    ui.handle(Message::Start);
+    ui.handle(Message::OpenPreview);
     assert!(!ui.queue.busy());
     assert!(!target.exists());
     let task = ui.build_task().unwrap();
     assert_eq!(task.pairs.len(), 4);
     assert_eq!(task.pairs[0].target_name(), "ep2 - 标题2.mkv");
 
-    ui.handle(Message::Start);
+    ui.handle(Message::OpenPreview);
+    assert!(!ui.queue.busy(), "过期的预览回调不能触发整理");
+    ui.handle(Message::Confirm);
     let stale = ui.request_id;
     ui.load_paths(crate::cli::CliArgs {
         base_path: Some(source.display().to_string()),

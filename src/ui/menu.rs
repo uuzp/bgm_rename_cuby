@@ -309,7 +309,6 @@ impl Cuby {
     }
 
     pub(super) fn task_menu(&mut self, x: i32, y: i32) {
-        self.select_task();
         if self.focused_task_id.is_none() {
             return;
         }

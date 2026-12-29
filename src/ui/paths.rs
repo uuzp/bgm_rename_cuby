@@ -37,13 +37,17 @@ pub(super) struct Paths {
 
 // 兼容资源管理器的「复制文件地址」，不拆分路径中的空格。
 fn path_text(value: &str) -> &str {
-    let value = value.trim();
-    value
+    // 全角空格等字符可以是目录名的一部分。Unix 还允许首尾 ASCII 空格。
+    let outer = value.trim_ascii();
+    let unquoted = outer
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
-        .filter(|s| !s.contains('"'))
-        .unwrap_or(value)
-        .trim()
+        .filter(|s| !s.contains('"'));
+    unquoted.unwrap_or(if cfg!(windows) || outer.is_empty() {
+        outer
+    } else {
+        value
+    })
 }
 
 fn absolute(value: &str, kind: Directory) -> Result<PathBuf, String> {

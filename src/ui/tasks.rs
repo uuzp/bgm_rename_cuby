@@ -19,6 +19,7 @@ impl Cuby {
                 let id = self.queue.add(task);
                 self.focused_task_id = Some(id);
                 self.set_info(&format!("已加入任务队列：#{id}"));
+                self.preview.focus_table();
                 self.start_next();
             }
             Err(e) => self.set_info(&e),
@@ -75,8 +76,8 @@ impl Cuby {
             .find(|entry| Some(entry.id) == self.focused_task_id)
     }
 
-    pub(super) fn select_task(&mut self) {
-        let index = (self.tasks.list.browser.value() as usize).checked_sub(1);
+    pub(super) fn select_task(&mut self, row: i32) {
+        let index = (row as usize).checked_sub(1);
         self.focused_task_id = index
             .and_then(|i| self.queue.entries().get(i))
             .map(|e| e.id);

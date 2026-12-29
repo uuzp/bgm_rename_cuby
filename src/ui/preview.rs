@@ -170,21 +170,38 @@ fn make_table(sender: app::Sender<Message>, model: Model) -> Table {
     table.super_handle_first(false);
     table.handle(move |table, event| {
         match event {
-            Event::Push if app::event_button() == 1 => {
-                if let Some((TableContext::Cell, r, _, _)) = table.cursor2rowcol()
+            Event::Push => {
+                for bar in [table.scrollbar(), table.hscrollbar()] {
+                    if bar.visible() && app::event_inside_widget(&bar) {
+                        return false;
+                    }
+                }
+                if app::event_button() == 1
+                    && let Some((TableContext::Cell, r, _, _)) = table.cursor2rowcol()
                     && (0..table.rows()).contains(&r)
                 {
                     let _ = table.take_focus();
                     sender.send(Message::SelectPair(r as usize));
-                    return true;
                 }
+                // 表头和空白处不能触发 FLTK 原生整列/多行选择。
+                return true;
             }
-            Event::KeyDown
-                if matches!(app::event_key(), Key::Up | Key::Down) && table.rows() > 0 =>
-            {
-                let delta = if app::event_key() == Key::Up { -1 } else { 1 };
-                let index = (table.get_selection().0 + delta).clamp(0, table.rows() - 1);
-                sender.send(Message::SelectPair(index as usize));
+            Event::KeyDown if table.rows() > 0 => {
+                let page =
+                    ((table.h() - table.col_header_height()) / table.row_height(0).max(1)).max(1);
+                let row = table.get_selection().0;
+                let last = table.rows() - 1;
+                let index = match app::event_key() {
+                    Key::Up => row - 1,
+                    Key::Down => row + 1,
+                    Key::PageUp => row - page,
+                    Key::PageDown => row + page,
+                    Key::Home => 0,
+                    Key::End => last,
+                    Key::Left | Key::Right => return true,
+                    _ => return false,
+                };
+                sender.send(Message::SelectPair(index.clamp(0, last) as usize));
                 return true;
             }
             Event::Focus | Event::Unfocus => {
@@ -354,7 +371,13 @@ impl Preview {
         self.selected = 0;
     }
 
-    pub fn confirmed_pairs(&self) -> Result<Vec<Pair>, String> {
+    pub fn focus_table(&mut self) {
+        if self.table.visible_r() {
+            let _ = self.table.take_focus();
+        }
+    }
+
+    fn check_edit(&self) -> Result<(), &'static str> {
         let state = self.model.borrow();
         let plan = state.as_ref().ok_or("请先预览配对")?;
         let current = plan
@@ -364,8 +387,15 @@ impl Preview {
             .map(|n| n.to_string())
             .unwrap_or_default();
         if self.input.value() != current {
-            return Err("指定集号尚未应用，请先点「应用」或「恢复自动」".into());
+            return Err("指定集号尚未应用，请先点「应用」或「恢复自动」");
         }
+        Ok(())
+    }
+
+    pub fn confirmed_pairs(&self) -> Result<Vec<Pair>, String> {
+        self.check_edit()?;
+        let state = self.model.borrow();
+        let plan = state.as_ref().ok_or("请先预览配对")?;
         let pairs: Vec<_> = plan.pairs().cloned().collect();
         if pairs.is_empty() {
             return Err("没有可执行的配对，请先指定集号".into());
@@ -396,7 +426,8 @@ impl Cuby {
         self.preview.panel.hide();
         self.columns.show();
         self.body.layout();
-        self.start.set_label("配对预览");
+        self.confirm.hide();
+        self.start.show();
         self.set_info("拖动本地文件可调整顺序，点击「配对预览」核对结果");
     }
 
@@ -456,8 +487,10 @@ impl Cuby {
         self.preview.table.set_row_position(0);
         self.preview.selected = 0;
         fit(&mut self.preview.table);
-        self.start.set_label("确认整理");
+        self.start.hide();
+        self.confirm.show();
         self.refresh_preview();
+        self.preview.focus_table();
     }
 
     fn refresh_preview(&mut self) {
@@ -484,8 +517,21 @@ impl Cuby {
         if !self.preview.panel.visible() {
             return;
         }
+        if matches!(
+            msg,
+            Message::SelectPair(_) | Message::PairBy(_) | Message::BackToFiles
+        ) && let Err(error) = self.preview.check_edit()
+        {
+            self.set_info(error);
+            let _ = self.preview.input.take_focus();
+            return;
+        }
         let index = self.preview.selected;
         let choice = match msg {
+            Message::BackToFiles => {
+                self.show_files();
+                return;
+            }
             Message::SelectPair(row) => {
                 self.preview.select(row);
                 return;

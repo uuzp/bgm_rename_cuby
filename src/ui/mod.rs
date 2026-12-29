@@ -29,7 +29,8 @@ enum Message {
     BrowsePath(paths::Directory),
     ApplyPath(paths::Directory),
     Search,
-    Start,
+    OpenPreview,
+    Confirm,
     BackToFiles,
     PairBy(crate::pairing::Strategy),
     SelectPair(usize),
@@ -41,7 +42,7 @@ enum Message {
 
     FileBrowserPush,
     SearchBrowserPush,
-    TaskBrowserPush,
+    SelectTask(i32),
     TaskBrowserRightClick {
         x: i32,
         y: i32,
@@ -95,6 +96,7 @@ struct Cuby {
     columns: Flex,
     preview: preview::Preview,
     start: fltk::button::Button,
+    confirm: fltk::button::Button,
     tasks: layout::TaskPanel,
     files: layout::List,
     results: layout::List,
@@ -167,10 +169,18 @@ impl Cuby {
             Message::BrowsePath(kind) => self.browse_path(kind),
             Message::ApplyPath(kind) => self.apply_path(kind),
             Message::Search => self.search(),
-            Message::Start if self.preview.panel.visible() => self.enqueue(),
-            Message::Start => self.open_preview(),
-            Message::BackToFiles => self.show_files(),
-            Message::PairBy(_)
+            Message::OpenPreview => {
+                if self.active_page == PageKind::List && !self.preview.panel.visible() {
+                    self.open_preview();
+                }
+            }
+            Message::Confirm => {
+                if self.active_page == PageKind::List && self.preview.panel.visible() {
+                    self.enqueue();
+                }
+            }
+            Message::BackToFiles
+            | Message::PairBy(_)
             | Message::SelectPair(_)
             | Message::AssignPair
             | Message::SkipPair
@@ -187,7 +197,7 @@ impl Cuby {
                 }
                 UiMode::Idle => self.set_info("在搜索框输入番名，查找 Bangumi 条目"),
             },
-            Message::TaskBrowserPush => self.select_task(),
+            Message::SelectTask(row) => self.select_task(row),
             Message::TaskBrowserRightClick { x, y } => self.task_menu(x, y),
             Message::SearchBrowserDoubleClick => self.load_episodes(),
             Message::SearchBrowserRightClick => self.open_subject(),
