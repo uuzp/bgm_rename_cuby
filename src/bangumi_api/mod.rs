@@ -45,6 +45,8 @@ pub struct Subject {
 #[derive(Deserialize, Debug, Clone)]
 pub struct Episode {
     pub sort: u64,
+    /// 季内编号可能缺失、为 0 或与总集号不同。
+    pub ep: Option<u64>,
     pub name: String,
     pub name_cn: String,
 }
@@ -52,7 +54,6 @@ pub struct Episode {
 #[derive(Debug, Clone)]
 pub struct Episodes {
     pub items: Vec<Episode>,
-    pub year: i32,
 }
 
 impl Subject {
@@ -64,11 +65,18 @@ impl Subject {
         }
     }
 
-    pub fn year(&self) -> Option<i32> {
-        self.air_date
+    pub fn title(&self) -> String {
+        let year = self
+            .air_date
             .as_ref()
             .and_then(|date| date.get(0..4))
-            .and_then(|year_str| year_str.parse().ok())
+            .and_then(|year| year.parse::<u16>().ok())
+            .filter(|year| *year >= 1000);
+        let name = self.display_name().trim();
+        match year {
+            Some(year) => format!("{name}({year})"),
+            None => format!("{name}(bgm-{})", self.id),
+        }
     }
 }
 
@@ -83,13 +91,6 @@ impl Episode {
 }
 
 impl Episodes {
-    pub fn new(items: Vec<Episode>, subject: &Subject) -> Self {
-        Self {
-            items,
-            year: subject.year().unwrap_or(1970),
-        }
-    }
-
     pub fn formatted_names(&self) -> Vec<String> {
         if self.items.is_empty() {
             return Vec::new();
@@ -102,7 +103,12 @@ impl Episodes {
             .iter()
             .map(|episode| {
                 let name = episode.display_name();
-                format!("ep{:0width$} - {}", episode.sort, name, width = num_digits)
+                let prefix = format!("ep{:0width$}", episode.sort, width = num_digits);
+                if name.trim().is_empty() {
+                    prefix
+                } else {
+                    format!("{prefix} - {}", name.trim())
+                }
             })
             .collect()
     }
@@ -216,18 +222,25 @@ pub fn get_episodes(subject: &Subject) -> Result<Episodes, BangumiError> {
         );
         fetch_json(&url, EPISODE_TIMEOUT)
     })?;
-    Ok(Episodes::new(items, subject))
+    Ok(Episodes { items })
 }
 
 fn fetch_pages(
     mut page: impl FnMut(usize) -> Result<EpisodeResponse, BangumiError>,
 ) -> Result<Vec<Episode>, BangumiError> {
     let mut items = Vec::new();
+    let mut total = None;
     loop {
         let response = page(items.len())?;
-        if response.data.is_empty() && items.len() < response.total {
-            return Err(BangumiError::Parse("剧集分页不完整，请重新加载".into()));
+        if total.is_some_and(|n| n != response.total)
+            || items.len() + response.data.len() > response.total
+            || (response.data.is_empty() && items.len() < response.total)
+        {
+            return Err(BangumiError::Parse(
+                "剧集分页不完整或总数有变，请重新加载".into(),
+            ));
         }
+        total = Some(response.total);
         items.extend(response.data);
         if items.len() >= response.total {
             return Ok(items);
@@ -243,11 +256,13 @@ mod tests {
         let episodes = vec![
             Episode {
                 sort: 1,
+                ep: None,
                 name: "Episode 1".to_string(),
                 name_cn: "第一集".to_string(),
             },
             Episode {
                 sort: 12,
+                ep: Some(12),
                 name: "Episode 12".to_string(),
                 name_cn: "第十二集".to_string(),
             },
@@ -260,7 +275,16 @@ mod tests {
             air_date: Some("2023-01-01".to_string()),
         };
 
-        let eps = Episodes::new(episodes, &subject);
+        assert_eq!(subject.title(), "测试动画(2023)");
+        assert_eq!(
+            Subject {
+                air_date: None,
+                ..subject
+            }
+            .title(),
+            "测试动画(bgm-123)"
+        );
+        let eps = Episodes { items: episodes };
         let formatted = eps.formatted_names();
 
         assert_eq!(formatted[0], "ep01 - 第一集");
@@ -297,6 +321,7 @@ mod tests {
             let data = (offset..(offset + 100).min(205))
                 .map(|n| Episode {
                     sort: n as u64 + 1,
+                    ep: None,
                     name: String::new(),
                     name_cn: String::new(),
                 })
@@ -306,6 +331,38 @@ mod tests {
         .unwrap();
         assert_eq!(requested, [0, 100, 200]);
         assert_eq!(result.last().unwrap().sort, 205);
+    }
+
+    #[test]
+    fn season_numbers_are_optional_and_unnamed_episodes_keep_their_number() {
+        let page: EpisodeResponse = miniserde::json::from_str(
+            r#"{"total":3,"data":[
+            {"sort":13,"ep":1,"name":"first","name_cn":""},
+            {"sort":14,"ep":null,"name":"","name_cn":""},
+            {"sort":15,"name":"last","name_cn":""}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            page.data.iter().map(|e| e.ep).collect::<Vec<_>>(),
+            [Some(1), None, None]
+        );
+        assert_eq!(Episodes { items: page.data }.formatted_names()[1], "ep14");
+    }
+
+    #[test]
+    fn changed_totals_do_not_produce_a_partial_list() {
+        assert!(
+            fetch_pages(|offset| Ok(EpisodeResponse {
+                total: if offset == 0 { 3 } else { 2 },
+                data: vec![Episode {
+                    sort: offset as u64 + 1,
+                    ep: None,
+                    name: String::new(),
+                    name_cn: String::new()
+                }],
+            }))
+            .is_err()
+        );
     }
 
     #[test]
@@ -353,6 +410,12 @@ mod tests {
         let list = search_subjects("葬送的芙莉莲").unwrap();
         let show = list.iter().find(|s| s.id == 400602).unwrap();
         assert_eq!(get_episodes(show).unwrap().items.len(), 28);
+        for (id, file, expected) in [(441795, "S02E13.mkv", 25), (515759, "S02E01.mkv", 29)] {
+            let season = get_episodes(&Subject { id, ..show.clone() }).unwrap();
+            let plan = crate::pairing::Plan::new(vec![file.into()], &season);
+            assert_eq!(plan.rows[0].number, Some(expected));
+            println!("{id}: {file} -> {}", plan.rows[0].target().unwrap());
+        }
         let long = Subject {
             id: 975,
             name: "One Piece".into(),

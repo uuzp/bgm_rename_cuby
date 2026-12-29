@@ -25,6 +25,8 @@ pub(super) struct Preview {
     title: Frame,
     table: Table,
     by_number: Button,
+    by_total: Button,
+    by_season: Button,
     by_order: Button,
     summary: Frame,
     input: IntInput,
@@ -64,6 +66,8 @@ fn badge(status: Status) -> (&'static str, Color, Color) {
     let warm = Color::from_hex(0xFFF1DC);
     match status {
         Matched => ("已匹配", GREEN, Color::from_hex(0xE2F8F2)),
+        Season => ("季内匹配", GREEN, Color::from_hex(0xE2F8F2)),
+        NumberConflict => ("编号冲突", warning, warm),
         Ordered => ("按顺序", BLUE, TINT),
         Manual => ("手动指定", BLUE, TINT),
         Skipped => ("已跳过", MUTED, CANVAS),
@@ -214,11 +218,19 @@ impl Preview {
         title.set_align(Align::Inside | Align::Clip | Align::Left);
         let mut by_number = button("按集号", true, None);
         by_number.emit(sender, Message::PairBy(Strategy::Number));
-        by_number.set_tooltip("按文件名中的集号配对，无法确定的文件不自动处理");
+        by_number.set_tooltip("自动识别集号。S02E03 优先按季内集号，普通编号有两种对应时暂停处理");
+        let mut by_total = button("按总集", false, None);
+        by_total.emit(sender, Message::PairBy(Strategy::Total));
+        by_total.set_tooltip("将所有文件名中的集号视为 Bangumi 总集号");
+        let mut by_season = button("按季内", false, None);
+        by_season.emit(sender, Message::PairBy(Strategy::Season));
+        by_season.set_tooltip("按所选条目中的季内编号匹配，输出与手动指定仍使用总集号");
         let mut by_order = button("按顺序", false, None);
         by_order.emit(sender, Message::PairBy(Strategy::Order));
         by_order.set_tooltip("按列表顺序配对，不自动留出缺集；附加视频不占位");
         header.fixed(&by_number, 85);
+        header.fixed(&by_total, 76);
+        header.fixed(&by_season, 76);
         header.fixed(&by_order, 85);
         header.end();
         panel.fixed(&header, 56);
@@ -264,6 +276,8 @@ impl Preview {
             title,
             table,
             by_number,
+            by_total,
+            by_season,
             by_order,
             summary,
             input,
@@ -278,6 +292,8 @@ impl Preview {
             let Some(plan) = state.as_ref() else { return };
             for (btn, strategy) in [
                 (&mut self.by_number, Strategy::Number),
+                (&mut self.by_total, Strategy::Total),
+                (&mut self.by_season, Strategy::Season),
                 (&mut self.by_order, Strategy::Order),
             ] {
                 btn.set_color(if plan.strategy == strategy {
@@ -319,8 +335,13 @@ impl Preview {
             row.video,
             row.target().unwrap_or_else(|| "不处理".into())
         );
+        let kind = if state.as_ref().is_some_and(Plan::has_season_numbers) {
+            "总集"
+        } else {
+            "集号"
+        };
         self.selection_label
-            .set_label(&format!("第 {} 行 · 集号", index + 1));
+            .set_label(&format!("第 {} 行 · {kind}", index + 1));
         self.selection_label.set_tooltip(&detail);
         self.input.set_tooltip(&detail);
         self.table.redraw();
@@ -399,11 +420,7 @@ impl Cuby {
             self.set_info("请选择包含视频的源目录");
             return;
         }
-        let title = format!(
-            "配对预览   ·   {} ({})",
-            subject.display_name(),
-            episodes.year
-        );
+        let title = format!("配对预览   ·   {}", subject.title());
         self.preview.title.set_label(&title);
         self.preview.title.set_tooltip(&title);
         let count = videos.len() as i32;
@@ -413,6 +430,22 @@ impl Cuby {
                 plan.reorder(videos);
             } else {
                 *state = Some(Plan::new(videos, episodes));
+            }
+        }
+        let seasonal = self
+            .preview
+            .model
+            .borrow()
+            .as_ref()
+            .is_some_and(Plan::has_season_numbers);
+        self.preview
+            .by_number
+            .set_label(if seasonal { "自动" } else { "按集号" });
+        for button in [&mut self.preview.by_total, &mut self.preview.by_season] {
+            if seasonal {
+                button.show();
+            } else {
+                button.hide();
             }
         }
         self.columns.hide();
@@ -437,7 +470,12 @@ impl Cuby {
             let ready = plan.pairs().count();
             let skipped = plan.skipped();
             let pending = plan.pending();
-            format!("可整理 {ready} 个    ·    待确认 {pending} 个    ·    跳过 {skipped} 个")
+            let hint = if plan.has_season_numbers() {
+                "    ·    指定集号和输出使用总集号"
+            } else {
+                ""
+            };
+            format!("可整理 {ready} 个    ·    待确认 {pending} 个    ·    跳过 {skipped} 个{hint}")
         };
         self.set_info(&summary);
     }

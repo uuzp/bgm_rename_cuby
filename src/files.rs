@@ -118,40 +118,26 @@ impl Subtitles {
             .or_insert_with(|| Some(stem.to_owned()));
     }
 
-    fn owner<'a>(&'a self, stem: &str) -> Option<&'a str> {
-        if let Some((name, _)) = self.files.get_key_value(stem) {
-            return Some(name);
-        }
-        #[cfg(windows)]
-        if let Some(name) = self.folded.get(&stem.to_ascii_lowercase()) {
-            return name.as_deref();
-        }
-        // 不把 .03、.EP03 或 .1080p 当成语言，尤其是同名视频被移走后。
-        let (video, lang) = stem.rsplit_once('.')?;
-        if lang.is_empty()
-            || lang.len() > 12
-            || !lang
-                .chars()
-                .all(|c| c.is_alphabetic() || matches!(c, '_' | '-'))
-        {
-            return None;
-        }
-        if let Some((name, _)) = self.files.get_key_value(video) {
-            return Some(name);
-        }
-        #[cfg(windows)]
-        if let Some(name) = self.folded.get(&video.to_ascii_lowercase()) {
-            return name.as_deref();
-        }
-        None
-    }
-
     fn insert(&mut self, name: String) {
         let Some((stem, _)) = name.rsplit_once('.') else {
             return;
         };
-        if let Some(owner) = self.owner(stem).map(str::to_owned) {
-            self.files.get_mut(&owner).unwrap().push(name);
+        let base = stem
+            .rsplit_once('.')
+            .filter(|(_, lang)| subtitle_tag(lang))
+            .map(|(video, _)| video);
+        for &key in [Some(stem), base].iter().flatten() {
+            if let Some(files) = self.files.get_mut(key) {
+                files.push(name);
+                return;
+            }
+            #[cfg(windows)]
+            if let Some(owner) = self.folded.get(&key.to_ascii_lowercase()) {
+                if let Some(owner) = owner {
+                    self.files.get_mut(owner).unwrap().push(name);
+                }
+                return;
+            }
         }
     }
 
@@ -163,6 +149,25 @@ impl Subtitles {
             .flatten()
             .map(move |name| (name.as_str(), &name[len..]))
     }
+}
+
+// 排除纯数字、集号、分辨率和特典标记，保留 es-419、zh-Hans、big5 等标签。
+fn subtitle_tag(tag: &str) -> bool {
+    if tag.is_empty() || tag.len() > 12 {
+        return false;
+    }
+    let tag = tag.to_ascii_lowercase();
+    if crate::episode_number::is_extra(&tag)
+        || matches!(tag.as_str(), "flac" | "aac" | "hevc" | "avc")
+    {
+        return false;
+    }
+    tag == "big5"
+        || tag.split(['-', '_']).enumerate().all(|(i, part)| {
+            !part.is_empty()
+                && (part.chars().all(char::is_alphabetic)
+                    || i == 1 && part.len() == 3 && part.bytes().all(|c| c.is_ascii_digit()))
+        })
 }
 
 pub fn clean_filename(name: &str) -> String {
@@ -285,6 +290,24 @@ mod tests {
                 ("剧名.01.zh-Hans.SRT", ".zh-Hans.SRT")
             ]
         );
+    }
+
+    #[test]
+    fn subtitle_language_tags_exclude_media_labels() {
+        for tag in [
+            "tc",
+            "SC",
+            "简体中文",
+            "zh-Hans",
+            "es-419",
+            "big5",
+            "chs_jpn",
+        ] {
+            assert!(subtitle_tag(tag), "{tag}");
+        }
+        for tag in ["", "---", "NCOP", "SP01", "1080p", "flac", "01", "EP03"] {
+            assert!(!subtitle_tag(tag), "{tag}");
+        }
     }
 
     #[test]

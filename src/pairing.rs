@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub enum Strategy {
     #[default]
     Number,
+    Total,
+    Season,
     Order,
 }
 
@@ -25,6 +27,8 @@ pub enum Choice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Matched,
+    Season,
+    NumberConflict,
     Ordered,
     Manual,
     Extra,
@@ -56,6 +60,8 @@ pub struct Plan {
     order: Vec<u64>,
     /// 同一 sort 有多个条目时记录为 None，不任取其中一条。
     catalog: BTreeMap<u64, Option<String>>,
+    // 有不同于总集号的季内编号时才启用。重复编号不可自动选择。
+    season: BTreeMap<u64, Option<u64>>,
     edits: HashMap<String, Choice>,
     pub strategy: Strategy,
     pub rows: Vec<Row>,
@@ -65,17 +71,28 @@ pub struct Plan {
 impl Plan {
     pub fn new(videos: Vec<String>, episodes: &Episodes) -> Self {
         let mut catalog = BTreeMap::new();
+        let mut season = BTreeMap::new();
         let mut order = Vec::new();
         for (ep, name) in episodes.items.iter().zip(episodes.formatted_names()) {
             order.push(ep.sort);
+            if let Some(n) = ep.ep.filter(|&n| n > 0) {
+                season
+                    .entry(n)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ep.sort));
+            }
             catalog
                 .entry(ep.sort)
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(name));
         }
+        if season.iter().all(|(&n, &sort)| sort == Some(n)) {
+            season.clear();
+        }
         let mut plan = Self {
             order,
             catalog,
+            season,
             edits: HashMap::new(),
             strategy: Strategy::Number,
             rows: Vec::new(),
@@ -103,6 +120,10 @@ impl Plan {
     pub fn set_strategy(&mut self, strategy: Strategy) {
         self.strategy = strategy;
         self.resolve();
+    }
+
+    pub fn has_season_numbers(&self) -> bool {
+        !self.season.is_empty()
     }
 
     pub fn edit(&mut self, index: usize, choice: Choice) -> Result<(), &'static str> {
@@ -137,7 +158,22 @@ impl Plan {
                     Some(n) => (Some(n), Status::Ordered),
                     None => (None, Status::OutOfRange),
                 },
-                (Hint::Episode(n), _) => (Some(n), Status::Matched),
+                (Hint::Episode(n) | Hint::SeasonEpisode(n), strategy) => {
+                    let local = self.season.get(&n);
+                    let explicit = matches!(row.hint, Hint::SeasonEpisode(_));
+                    match (strategy, local) {
+                        (Strategy::Total, _) => (Some(n), Status::Matched),
+                        (Strategy::Season, None) => (Some(n), Status::OutOfRange),
+                        (_, None) => (Some(n), Status::Matched),
+                        (_, Some(None)) => (None, Status::DuplicateMetadata),
+                        (Strategy::Number, Some(Some(sort)))
+                            if !explicit && n != *sort && self.catalog.contains_key(&n) =>
+                        {
+                            (None, Status::NumberConflict)
+                        }
+                        (_, Some(Some(sort))) => (Some(*sort), Status::Season),
+                    }
+                }
                 (Hint::Ambiguous, _) => (None, Status::Ambiguous),
                 (Hint::Unknown, _) => (None, Status::Unknown),
             };
@@ -146,13 +182,18 @@ impl Plan {
                 Choice::Assign(n) => (Some(n), Status::Manual),
                 Choice::Auto => candidate,
             };
-            if let Some(n) = row.number {
+            if let Some(n) = row.number
+                && row.status != Status::OutOfRange
+            {
                 *counts.entry(n).or_insert(0usize) += 1;
             }
         }
 
         let mut remaining: BTreeSet<_> = self.catalog.keys().copied().collect();
         for row in &mut self.rows {
+            if row.status == Status::OutOfRange {
+                continue;
+            }
             let Some(n) = row.number else { continue };
             match self.catalog.get(&n) {
                 None => row.status = Status::OutOfRange,
@@ -190,11 +231,11 @@ mod tests {
 
     fn plan(videos: &[&str], sort: &[u64]) -> Plan {
         let episodes = Episodes {
-            year: 2026,
             items: sort
                 .iter()
                 .map(|&n| Episode {
                     sort: n,
+                    ep: None,
                     name: format!("Title{n}"),
                     name_cn: String::new(),
                 })
@@ -266,6 +307,61 @@ mod tests {
         assert_eq!(p.rows[3].status, Status::OutOfRange);
         p.edit(0, Choice::Skip).unwrap();
         assert_eq!(p.rows[2].number, Some(8));
+    }
+
+    #[test]
+    fn season_mapping_keeps_total_names_and_does_not_guess_overlaps() {
+        // 441795 的季内 1..13 对应总集号 13..25。单个 E13 没有足够信息。
+        let episodes = Episodes {
+            items: (1..=13)
+                .map(|ep| Episode {
+                    ep: Some(ep),
+                    sort: ep + 12,
+                    name: format!("本季{ep}"),
+                    name_cn: String::new(),
+                })
+                .collect(),
+        };
+        let mut p = Plan::new(
+            vec!["S02E13.mkv".into(), "E01.mkv".into(), "[13].mkv".into()],
+            &episodes,
+        );
+        assert!(p.has_season_numbers());
+        assert_eq!(p.rows[0].target().as_deref(), Some("ep25 - 本季13.mkv"));
+        assert_eq!(p.rows[1].target().as_deref(), Some("ep13 - 本季1.mkv"));
+        assert_eq!(p.rows[2].status, Status::NumberConflict);
+        assert_eq!(p.pairs().count(), 2);
+        p.edit(2, Choice::Assign(14)).unwrap();
+        assert_eq!(p.rows[2].target().as_deref(), Some("ep14 - 本季2.mkv"));
+        p.edit(2, Choice::Auto).unwrap();
+        p.reorder(vec!["[13].mkv".into(), "E25.mkv".into()]);
+        p.set_strategy(Strategy::Season);
+        assert_eq!(p.rows[0].number, Some(25));
+        assert_eq!(p.rows[1].status, Status::OutOfRange);
+        assert_eq!(p.pairs().count(), 1);
+        p.set_strategy(Strategy::Total);
+        assert_eq!(p.rows[0].number, Some(13));
+        assert_eq!(p.pairs().count(), 2);
+    }
+
+    #[test]
+    fn duplicate_local_numbers_are_never_picked_arbitrarily() {
+        let episodes = Episodes {
+            items: [29, 30]
+                .into_iter()
+                .map(|sort| Episode {
+                    ep: Some(1),
+                    sort,
+                    name: String::new(),
+                    name_cn: String::new(),
+                })
+                .collect(),
+        };
+        let mut p = Plan::new(vec!["S02E01.mkv".into()], &episodes);
+        assert_eq!(p.rows[0].status, Status::DuplicateMetadata);
+        assert_eq!(p.pairs().count(), 0);
+        p.edit(0, Choice::Assign(29)).unwrap();
+        assert_eq!(p.rows[0].target().as_deref(), Some("ep29.mkv"));
     }
 
     #[test]

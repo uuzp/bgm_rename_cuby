@@ -124,7 +124,7 @@ impl Cuby {
     pub(super) fn build_task(&self) -> Result<Task, String> {
         let source = self.paths.source_dir()?;
         let root = self.paths.target_dir()?;
-        let UiMode::EpisodeList { subject, episodes } = &self.ui_mode else {
+        let UiMode::EpisodeList { subject, .. } = &self.ui_mode else {
             return Err("请先搜索并双击选择番剧".into());
         };
         if !self.preview.panel.visible() {
@@ -132,7 +132,7 @@ impl Cuby {
         }
         let pairs = self.preview.confirmed_pairs()?;
 
-        let title = format!("{}({})", subject.display_name(), episodes.year);
+        let title = subject.title();
         let target = root.join(files::clean_filename(&title));
         let mode = if transfer::different_volumes(&source, &target) {
             let message = format!(

@@ -28,16 +28,16 @@ fn preview_to_queue() {
         name_cn: "样本".into(),
         air_date: Some("2025-01-01".into()),
     };
-    let episodes = Episodes::new(
-        (1..=4)
+    let episodes = Episodes {
+        items: (1..=4)
             .map(|sort| Episode {
                 sort,
+                ep: None,
                 name: format!("标题{sort}"),
                 name_cn: String::new(),
             })
             .collect(),
-        &subject,
-    );
+    };
     let mut ui = Cuby::new();
     ui.load_paths(crate::cli::CliArgs {
         base_path: Some(source.display().to_string()),
@@ -117,5 +117,50 @@ fn preview_to_queue() {
             assert_eq!(fs::read_to_string(file).unwrap(), format!("{stem}.{ext}"));
         }
     }
+    ui.wind.hide();
+}
+
+#[test]
+#[ignore = "需要 Windows 交互桌面；使用离线季内编号"]
+fn seasonal_preview() {
+    let dir = TestDir::new();
+    for name in ["S02E01.mkv", "S02E13.mkv", "Z [13].mkv"] {
+        fs::write(dir.join(name), []).unwrap();
+    }
+    let subject = Subject {
+        id: 441795,
+        name: "第二季".into(),
+        name_cn: String::new(),
+        air_date: Some("2024-01-01".into()),
+    };
+    let episodes = Episodes {
+        items: (1..=13)
+            .map(|ep| Episode {
+                ep: Some(ep),
+                sort: ep + 12,
+                name: format!("第{ep}集"),
+                name_cn: String::new(),
+            })
+            .collect(),
+    };
+    let mut ui = Cuby::new();
+    ui.load_paths(crate::cli::CliArgs {
+        base_path: Some(dir.display().to_string()),
+        anime_path: Some(dir.join("output").display().to_string()),
+    });
+    ui.show_episodes(subject, Ok(episodes));
+    app::check();
+    assert!(ui.preview.by_season.visible());
+    assert!(ui.preview.by_total.visible());
+    assert_eq!(ui.preview.model.borrow().as_ref().unwrap().pending(), 1);
+    ui.handle(Message::SelectPair(2));
+    ui.handle(Message::SkipPair);
+    let task = ui.build_task().unwrap();
+    assert_eq!(task.pairs[1].target_name(), "ep25 - 第13集.mkv");
+    ui.handle(Message::PairBy(Strategy::Total));
+    assert_eq!(ui.preview.model.borrow().as_ref().unwrap().pending(), 1);
+    ui.handle(Message::PairBy(Strategy::Season));
+    assert_eq!(ui.build_task().unwrap().pairs, task.pairs);
+    assert!(!task.target.exists());
     ui.wind.hide();
 }

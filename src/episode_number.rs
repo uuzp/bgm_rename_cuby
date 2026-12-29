@@ -3,6 +3,7 @@
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Hint {
     Episode(u64),
+    SeasonEpisode(u64),
     Extra,
     Unknown,
     Ambiguous,
@@ -15,11 +16,45 @@ pub fn parse(filename: &str) -> Hint {
         Some((name, "mkv" | "mp4" | "avi" | "mov" | "wmv" | "flv" | "webm")) => name,
         _ => lower.as_str(),
     };
-    if stem
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(is_extra)
+    if [
+        "特典",
+        "番外篇",
+        "特别篇",
+        "特別篇",
+        "特別編",
+        "总集篇",
+        "總集篇",
+        "総集編",
+    ]
+    .iter()
+    .any(|tag| stem.contains(tag))
     {
         return Hint::Extra;
+    }
+    let mut seasonal = false;
+    let mut previous = "";
+    for word in stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+    {
+        if is_extra(word) {
+            return Hint::Extra;
+        }
+        let season = if previous == "season" {
+            Some(word)
+        } else {
+            word.strip_prefix('s')
+        };
+        if let Some(season) = season {
+            let (digits, rest) = split_digits(season);
+            if (1..=3).contains(&digits.len()) && (rest.is_empty() || rest.starts_with('e')) {
+                if digits.bytes().all(|b| b == b'0') {
+                    return Hint::Extra;
+                }
+                seasonal = true;
+            }
+        }
+        previous = word;
     }
 
     let mut result = Hint::Unknown;
@@ -34,15 +69,15 @@ pub fn parse(filename: &str) -> Hint {
             continue;
         }
         let number = digits.parse::<u64>().expect("one to four ASCII digits");
-        if !marked && is_metadata(number) {
-            continue;
-        }
         let tail = strip_revision(after);
         if tail.trim_start().starts_with(['季', '部', '期', '章']) {
             continue;
         }
-        if compound(tail) {
+        if compound(tail, marked) {
             return Hint::Ambiguous;
+        }
+        if !marked && is_metadata(number) {
+            continue;
         }
         let tail = tail.strip_prefix(['集', '话', '話']).unwrap_or(tail);
         if tail.starts_with(|c: char| c.is_ascii_alphanumeric()) {
@@ -59,7 +94,10 @@ pub fn parse(filename: &str) -> Hint {
         }
         result = Hint::Episode(number);
     }
-    result
+    match result {
+        Hint::Episode(n) if seasonal => Hint::SeasonEpisode(n),
+        _ => result,
+    }
 }
 
 fn split_digits(s: &str) -> (&str, &str) {
@@ -77,10 +115,10 @@ fn strip_revision(s: &str) -> &str {
     s
 }
 
-fn is_extra(token: &str) -> bool {
+pub(super) fn is_extra(token: &str) -> bool {
     // SP、SP01、SP01v2 是花絮标记，SPY 不是。
     [
-        "ncop", "nced", "op", "ed", "pv", "sp", "special", "ova", "oad", "trailer",
+        "ncop", "nced", "op", "ed", "pv", "sp", "special", "specials", "ova", "oad", "trailer",
     ]
     .iter()
     .any(|tag| {
@@ -120,7 +158,17 @@ fn bare_prefix(before: &str) -> bool {
             .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit()))
         && !matches!(
             last_word(before),
-            "s" | "season" | "vol" | "part" | "h" | "x" | "aac" | "flac" | "dts"
+            "s" | "season"
+                | "vol"
+                | "part"
+                | "h"
+                | "x"
+                | "aac"
+                | "flac"
+                | "dts"
+                | "ddp"
+                | "dd"
+                | "audio"
         )
 }
 
@@ -149,10 +197,11 @@ fn is_metadata(n: u64) -> bool {
     )
 }
 
-fn compound(tail: &str) -> bool {
+fn compound(tail: &str, marked: bool) -> bool {
     let tail = tail.trim_start_matches(['话', '話', '集']).trim_start();
     let next = tail.strip_prefix([
-        '-', '–', '—', '~', '～', '+', '&', ',', '、', '至', '.', '_',
+        '-', '–', '—', '－', '~', '～', '+', '＋', '&', '＆', ',', '，', '、', '・', '至', '到',
+        '.', '_',
     ]);
     let next = match next {
         Some(next) => next.trim_start(),
@@ -162,10 +211,22 @@ fn compound(tail: &str) -> bool {
     let next = next
         .strip_prefix("ep")
         .or_else(|| next.strip_prefix(['e', '第']))
-        .unwrap_or(next);
-    let (digits, _) = split_digits(next);
-    // “E02.1080p” 后面的分辨率不构成小数集。
-    !digits.is_empty() && !media_tag(next) && !digits.parse().is_ok_and(is_metadata)
+        .unwrap_or(next)
+        .trim_start();
+    let (digits, suffix) = split_digits(next);
+    // 番名中的「2.5次元」与帧率、声道均不是小数集。明确的 EP12.5 仍须人工确认。
+    if !marked
+        && tail.starts_with('.')
+        && ["次元", "fps", "ch"]
+            .iter()
+            .any(|unit| suffix.trim_start().starts_with(unit))
+    {
+        return false;
+    }
+    // 719-720 是区间；仅点号和下划线分隔的裸分辨率才当作编码信息。
+    !digits.is_empty()
+        && !media_tag(next)
+        && !(tail.starts_with(['.', '_']) && digits.parse().is_ok_and(is_metadata))
 }
 
 #[cfg(test)]
@@ -178,7 +239,6 @@ mod tests {
             ("E01.mkv", 1),
             ("ep2.MP4", 2),
             ("Episode 3.avi", 3),
-            ("Show.S01E02.1080p.WEB-DL.mkv", 2),
             ("[组] 剧名 - 04 [1080p][HEVC][CE0034AF].mkv", 4),
             ("[组][剧名][05v2][720P].mkv", 5),
             ("第12话.mkv", 12),
@@ -192,17 +252,45 @@ mod tests {
             ("Show [2024] [12] [10bit].mkv", 12),
             ("Show.05.1080p.WEB-DL.mkv", 5),
             ("剧名 第2季 - 05 [10 bit].mkv", 5),
-            ("Show S01E03.10bit.AAC5.1.mkv", 3),
-            ("Show S02E001v2 [1080p].mkv", 1),
+            ("Show E03 [23.976fps].mkv", 3),
+            ("Show E03 [DDP 5.1].mkv", 3),
         ] {
             assert_eq!(parse(name), Hint::Episode(n), "{name}");
         }
     }
 
     #[test]
+    fn explicit_season_numbers_are_preserved_as_a_hint() {
+        for (name, n) in [
+            ("Show.S01E02.1080p.WEB-DL.mkv", 2),
+            ("Show S01E03.10bit.AAC5.1.mkv", 3),
+            ("Show S02E001v2 [1080p].mkv", 1),
+            ("2.5次元的诱惑 S01E03 [5.1ch].mkv", 3),
+            ("Show S02 E13.mkv", 13),
+            ("Show Season 2 Episode 13.mkv", 13),
+        ] {
+            assert_eq!(parse(name), Hint::SeasonEpisode(n), "{name}");
+        }
+    }
+
+    #[test]
     fn extras_do_not_count_as_regular_episodes() {
         for name in [
-            "NCOP01", "nced", "op", "ED2", "PV", "SP01", "OVA", "OAD", "NCOP01v2",
+            "NCOP01",
+            "nced",
+            "op",
+            "ED2",
+            "PV",
+            "SP01",
+            "OVA",
+            "OAD",
+            "NCOP01v2",
+            "S00E01",
+            "S00.E03",
+            "Season 0 Episode 04",
+            "Specials",
+            "特典",
+            "番外篇",
         ] {
             assert_eq!(
                 parse(&format!("Show [{name}] - 01.mkv")),
@@ -224,6 +312,14 @@ mod tests {
             "12.5",
             "EP12.5",
             "E01 [03]",
+            "S01E719-720",
+            "S01E1079-1080",
+            "[720-721]",
+            "第1到2话",
+            "第1＋2話",
+            "第1，2話",
+            "E01~EP 02",
+            "第1＆2话",
         ] {
             assert_eq!(parse(&format!("{name}.mkv")), Hint::Ambiguous, "{name}");
         }

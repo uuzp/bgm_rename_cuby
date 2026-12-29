@@ -61,14 +61,14 @@ fn editable_directories() {
         name_cn: "样本".into(),
         air_date: Some("2025-01-01".into()),
     };
-    let episodes = Episodes::new(
-        vec![Episode {
+    let episodes = Episodes {
+        items: vec![Episode {
             sort: 1,
+            ep: None,
             name: "第一集".into(),
             name_cn: String::new(),
         }],
-        &subject,
-    );
+    };
     ui.show_episodes(subject, Ok(episodes));
     let request = ui.request_id;
     ui.paths.target.set_value(video.to_str().unwrap());
