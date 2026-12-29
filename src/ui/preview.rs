@@ -230,17 +230,27 @@ impl Preview {
         back.emit(sender, Message::BackToFiles);
         header.fixed(&back, 92);
         let mut title = Frame::default();
-        title.set_label_font(BOLD);
-        title.set_label_size(16);
-        title.set_label_color(INK);
-        title.set_align(Align::Inside | Align::Clip | Align::Left);
+        title.super_draw(false);
+        title.draw(|f| {
+            let (x, y, w, h) = (f.x(), f.y(), f.w(), f.h());
+            fill(x, y, w, h, PAPER);
+            draw::set_font(BOLD, 16);
+            let full = f.label();
+            let label = if draw::width(&full) > w as f64 {
+                // 窄窗口优先保留番名末尾的季度和年份，完整标题可悬停查看。
+                path_label(full.strip_prefix("配对预览   ·   ").unwrap_or(&full), w - 2)
+            } else {
+                full
+            };
+            text(&label, (x, y, w, h), BOLD, 16, INK, Align::Left);
+        });
         let mut by_number = button("按集号", true, None);
         by_number.emit(sender, Message::PairBy(Strategy::Number));
         by_number.set_tooltip("自动识别集号。S02E03 优先按季内集号，普通编号有两种对应时暂停处理");
-        let mut by_total = button("按总集", false, None);
+        let mut by_total = button("总集号", false, None);
         by_total.emit(sender, Message::PairBy(Strategy::Total));
         by_total.set_tooltip("将所有文件名中的集号视为 Bangumi 总集号");
-        let mut by_season = button("按季内", false, None);
+        let mut by_season = button("季内号", false, None);
         by_season.emit(sender, Message::PairBy(Strategy::Season));
         by_season.set_tooltip("按所选条目中的季内编号匹配，输出与手动指定仍使用总集号");
         let mut by_order = button("按顺序", false, None);
@@ -348,11 +358,15 @@ impl Preview {
         }
         self.input
             .set_value(&row.number.map(|n| n.to_string()).unwrap_or_default());
-        let detail = format!(
-            "{}\n→ {}",
-            row.video,
-            row.target().unwrap_or_else(|| "不处理".into())
-        );
+        let target = row.target().unwrap_or_else(|| match row.status {
+            Status::MixedSeasons => "识别到多个季度。请先跳过其他季度的文件".into(),
+            Status::NumberConflict => {
+                "可对应不同集。请选择「总集号」「季内号」或手动指定总集号".into()
+            }
+            Status::Duplicate => "有多个文件指向同一集，请跳过多余版本或指定其他集号".into(),
+            _ => "不处理".into(),
+        });
+        let detail = format!("{}\n→ {target}", row.video);
         let kind = if state.as_ref().is_some_and(Plan::has_season_numbers) {
             "总集"
         } else {
@@ -427,8 +441,7 @@ impl Cuby {
         self.preview.panel.hide();
         self.columns.show();
         self.body.layout();
-        self.confirm.hide();
-        self.start.show();
+        self.actions.show_confirm(false);
         self.set_info("拖动本地文件可调整顺序，点击「配对预览」核对结果");
     }
 
@@ -488,8 +501,7 @@ impl Cuby {
         self.preview.table.set_row_position(0);
         self.preview.selected = 0;
         fit(&mut self.preview.table);
-        self.start.hide();
-        self.confirm.show();
+        self.actions.show_confirm(true);
         self.refresh_preview();
         self.preview.focus_table();
     }

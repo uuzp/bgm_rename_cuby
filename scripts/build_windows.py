@@ -64,7 +64,8 @@ def native_libraries(jobs):
         "-DCFLTK_LINK_IMAGES=ON", "-DCFLTK_SINGLE_THREADED=OFF")
     run("cmake", "--build", build, "--parallel", str(jobs))
     run("cmake", "--install", build)
-    return prefix / "lib"
+    version = next(p["version"] for p in metadata["packages"] if p["id"] == metadata["resolve"]["root"])
+    return prefix / "lib", version
 
 
 def main():
@@ -80,7 +81,7 @@ def main():
         if not shutil.which(tool):
             parser.error(f"Missing build tool: {tool}")
 
-    lib = native_libraries(args.jobs)
+    lib, version = native_libraries(args.jobs)
     # fltk-sys does not track changes to CFLTK_BUNDLE_DIR or the linked archives.
     # Never reuse a Rust build that embedded different static libraries.
     fingerprint = hashlib.sha256()
@@ -94,7 +95,10 @@ def main():
         run("cargo", "test", *flags, env=env)
     run("cargo", "build", *flags, env=env)
     binary = target / TARGET / "release" / "cuby.exe"
-    run(binary, "--version")
+    actual = subprocess.check_output([binary, "--version"], text=True, timeout=15).strip()
+    if actual != version:
+        raise SystemExit(f"Version mismatch: expected {version}, got {actual!r}")
+    print(f"Cuby {actual}")
     dest = OUT / "release" / "cuby.exe"
     dest.parent.mkdir(exist_ok=True)
     shutil.copy2(binary, dest)

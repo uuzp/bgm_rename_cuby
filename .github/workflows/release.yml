@@ -84,6 +84,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check Rust formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - name: Install Intel Mac target
         if: runner.os == 'macOS'
         timeout-minutes: 5
@@ -106,12 +111,16 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          python -m venv "%RUNNER_TEMP%\cuby-build" || exit /b 1
+          call "%RUNNER_TEMP%\cuby-build\Scripts\activate.bat" || exit /b 1
+          python -m pip install --disable-pip-version-check cmake==3.31.10 ninja==1.13.2 || exit /b 1
           python scripts\build_windows.py --test
       - name: Test and build Linux or macOS binary
         if: runner.os != 'Windows'
         run: |
           cargo test --locked
           cargo build --release --locked
+          test "$(target/release/cuby --version)" = "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
       - name: Prepare binary
         shell: bash
         run: |

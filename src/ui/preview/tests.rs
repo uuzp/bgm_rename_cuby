@@ -39,6 +39,10 @@ fn preview_to_queue() {
             .collect(),
     };
     let mut ui = Cuby::new();
+    app::check();
+    let bounds = |b: &Button| (b.x(), b.y(), b.w(), b.h());
+    let original = bounds(&ui.actions.start);
+    assert!(original.2 > 0 && original.3 > 0);
     ui.load_paths(crate::cli::CliArgs {
         base_path: Some(source.display().to_string()),
         anime_path: Some(dir.join("原目标").display().to_string()),
@@ -46,6 +50,8 @@ fn preview_to_queue() {
     ui.show_episodes(subject.clone(), Ok(episodes.clone()));
     app::check();
     assert!(ui.preview.panel.visible());
+    assert!(ui.actions.confirm.visible_r());
+    assert_eq!(bounds(&ui.actions.confirm), original);
     assert_eq!(ui.preview.model.borrow().as_ref().unwrap().missing, [2, 4]);
     assert!(!target.exists());
 
@@ -89,6 +95,8 @@ fn preview_to_queue() {
     assert_eq!(ui.build_task().unwrap().pairs.len(), 4);
     ui.handle(Message::BackToFiles);
     assert!(ui.build_task().is_err());
+    assert!(ui.actions.start.visible_r());
+    assert_eq!(bounds(&ui.actions.start), original);
     ui.handle(Message::Confirm);
     assert!(!ui.queue.busy());
     ui.files.browser.move_item(1, 6);

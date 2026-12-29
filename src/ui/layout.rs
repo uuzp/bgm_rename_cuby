@@ -22,7 +22,7 @@ impl Cuby {
         let (sender, receiver) = app::channel::<Message>();
         let mut wind = Window::default()
             .with_size(1120, 704)
-            .with_label("Cuby  ·  0.6 配对预览");
+            .with_label(concat!("Cuby  ·  ", env!("CARGO_PKG_VERSION")));
         wind.set_color(CANVAS);
         let mut root = Flex::default_fill().column();
         root.set_pad(0);
@@ -47,7 +47,7 @@ impl Cuby {
         let preview = super::preview::Preview::new(sender);
         body.end();
 
-        let (footer, info_frame, start, confirm) = footer(sender);
+        let (footer, info_frame, actions) = footer(sender);
         list_page.fixed(&footer, 70);
         list_page.end();
         let mut tasks = task_panel(sender);
@@ -80,8 +80,7 @@ impl Cuby {
             body,
             columns,
             preview,
-            start,
-            confirm,
+            actions,
             tasks,
             files,
             results,
@@ -398,7 +397,28 @@ fn results_card(sender: app::Sender<Message>) -> (List, Input) {
     (results, input)
 }
 
-fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button, Button) {
+pub(super) struct Actions {
+    bar: Flex,
+    pub start: Button,
+    pub confirm: Button,
+}
+
+impl Actions {
+    pub fn show_confirm(&mut self, previewing: bool) {
+        if previewing {
+            self.start.hide();
+            self.confirm.show();
+        } else {
+            self.confirm.hide();
+            self.start.show();
+        }
+        // 兄弟控件切换可见性时，FLTK 不一定会主动重排嵌套的 Flex。
+        self.bar.layout();
+        self.bar.redraw();
+    }
+}
+
+fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Actions) {
     let mut footer = Flex::default().column();
     footer.set_frame(FrameType::FlatBox);
     footer.set_color(PAPER);
@@ -441,7 +461,15 @@ fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button, Button) {
     confirm.hide();
     bar.end();
     footer.end();
-    (footer, status, start, confirm)
+    (
+        footer,
+        status,
+        Actions {
+            bar,
+            start,
+            confirm,
+        },
+    )
 }
 
 pub(super) struct TaskPanel {
