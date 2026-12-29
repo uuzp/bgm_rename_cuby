@@ -7,7 +7,9 @@ use std::time::Duration;
 
 const BGM_API_BASE: &str = "https://api.bgm.tv";
 const DEFAULT_USER_AGENT: &str = "uuzp/bgm_rename_cuby";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+// 旧版番名搜索接口偶尔需要十几秒才返回首字节；不要把额外等待叠加到每页剧集。
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
+const EPISODE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum BangumiError {
@@ -118,8 +120,8 @@ struct EpisodeResponse {
     data: Vec<Episode>,
 }
 
-fn fetch_json<T: Deserialize>(url: &str) -> Result<T, BangumiError> {
-    let response_text = https_get_text(url, DEFAULT_USER_AGENT, REQUEST_TIMEOUT, 5)?;
+fn fetch_json<T: Deserialize>(url: &str, timeout: Duration) -> Result<T, BangumiError> {
+    let response_text = https_get_text(url, DEFAULT_USER_AGENT, timeout, 5)?;
     miniserde::json::from_str(&response_text)
         .map_err(|e| BangumiError::Parse(format!("JSON解析失败: {}", e).into()))
 }
@@ -165,7 +167,7 @@ fn search_subjects_once(keywords: &str) -> Result<Vec<Subject>, BangumiError> {
         BGM_API_BASE, encoded_keywords
     );
 
-    let response: SearchResponse = fetch_json(&url)?;
+    let response: SearchResponse = fetch_json(&url, SEARCH_TIMEOUT)?;
     match (response.code, response.list) {
         (Some(404), _) => Ok(Vec::new()),
         (_, Some(list)) => Ok(list),
@@ -212,7 +214,7 @@ pub fn get_episodes(subject: &Subject) -> Result<Episodes, BangumiError> {
             "{BGM_API_BASE}/v0/episodes?subject_id={}&type=0&limit=100&offset={offset}",
             subject.id
         );
-        fetch_json(&url)
+        fetch_json(&url, EPISODE_TIMEOUT)
     })?;
     Ok(Episodes::new(items, subject))
 }
