@@ -8,6 +8,7 @@ mod header;
 mod icons;
 mod layout;
 mod library;
+mod preview;
 mod tasks;
 mod theme;
 
@@ -23,6 +24,12 @@ enum Message {
     ChooseSource,
     Search,
     Start,
+    BackToFiles,
+    PairBy(crate::pairing::Strategy),
+    SelectPair(usize),
+    AssignPair,
+    SkipPair,
+    ResetPair,
     ShowListPage,
     ShowTaskPage,
 
@@ -77,6 +84,10 @@ struct Cuby {
     header: header::Header,
     paths: header::Paths,
     list_page: Flex,
+    body: Flex,
+    columns: Flex,
+    preview: preview::Preview,
+    start: fltk::button::Button,
     tasks: layout::TaskPanel,
     files: layout::List,
     results: layout::List,
@@ -151,7 +162,14 @@ impl Cuby {
             Message::ChooseTarget => self.choose_target(),
             Message::ChooseSource => self.choose_source(),
             Message::Search => self.search(),
-            Message::Start => self.enqueue(),
+            Message::Start if self.preview.panel.visible() => self.enqueue(),
+            Message::Start => self.open_preview(),
+            Message::BackToFiles => self.show_files(),
+            Message::PairBy(_)
+            | Message::SelectPair(_)
+            | Message::AssignPair
+            | Message::SkipPair
+            | Message::ResetPair => self.preview_message(msg),
             Message::ShowListPage => self.show_page(PageKind::List),
             Message::ShowTaskPage => self.show_page(PageKind::Task),
             Message::FileBrowserPush => self.set_info("上下拖动本地文件，调整与右侧剧集的对应顺序"),
@@ -159,7 +177,9 @@ impl Cuby {
                 UiMode::SearchResults { .. } => {
                     self.set_info("双击加载剧集，右键打开 Bangumi 网页")
                 }
-                UiMode::EpisodeList { .. } => self.set_info("请逐行核对左侧文件与右侧集名"),
+                UiMode::EpisodeList { .. } => {
+                    self.set_info("点击「配对预览」核对每个文件的实际目标名")
+                }
                 UiMode::Idle => self.set_info("在搜索框输入番名，查找 Bangumi 条目"),
             },
             Message::TaskBrowserPush => self.select_task(),

@@ -166,7 +166,7 @@ impl Cuby {
                 entry.status.label(),
                 entry.task.title,
                 entry.done,
-                entry.task.videos.len()
+                entry.task.pairs.len()
             );
             if row > self.tasks.list.browser.size() {
                 self.tasks.list.add(&line);
@@ -210,7 +210,7 @@ impl Cuby {
             self.tasks.summary.show();
             self.tasks.page.layout();
         }
-        let count = entry.task.videos.len();
+        let count = entry.task.pairs.len();
         let percent = 100. * entry.done as f64 / count.max(1) as f64;
         self.tasks.progress.set_value(percent);
         let color = match entry.status {

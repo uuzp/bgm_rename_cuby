@@ -1,0 +1,109 @@
+use super::*;
+use crate::{
+    bangumi_api::{Episode, Episodes, Subject},
+    queue,
+    test_dir::TestDir,
+};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+#[test]
+#[ignore = "需要 Windows 交互桌面；仅使用临时目录和离线剧集数据"]
+fn preview_to_queue() {
+    let dir = TestDir::new();
+    let source = dir.join("样本");
+    let target = dir.join("番剧库");
+    fs::create_dir(&source).unwrap();
+    for name in ["E01", "E03", "E04 [720p]", "E04 [1080p]", "NCOP", "未编号"] {
+        for ext in ["mkv", "sc.ass", "tc.ass"] {
+            let file = format!("{name}.{ext}");
+            fs::write(source.join(&file), file.as_bytes()).unwrap();
+        }
+    }
+    let subject = Subject {
+        id: 123,
+        name: "Test".into(),
+        name_cn: "样本".into(),
+        air_date: Some("2025-01-01".into()),
+    };
+    let episodes = Episodes::new(
+        (1..=4)
+            .map(|sort| Episode {
+                sort,
+                name: format!("标题{sort}"),
+                name_cn: String::new(),
+            })
+            .collect(),
+        &subject,
+    );
+    let mut ui = Cuby::new();
+    ui.anime_path = target.display().to_string();
+    ui.load_source(source.display().to_string());
+    ui.show_episodes(subject.clone(), Ok(episodes.clone()));
+    app::check();
+    assert!(ui.preview.panel.visible());
+    assert_eq!(ui.preview.model.borrow().as_ref().unwrap().missing, [2, 4]);
+    assert!(!target.exists());
+
+    // 跳过一个重复版本，再给未编号文件指定第 2 集。
+    let select = |ui: &mut Cuby, name: &str| {
+        let index = ui
+            .preview
+            .model
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .position(|r| r.video == name)
+            .unwrap();
+        ui.handle(Message::SelectPair(index));
+    };
+    select(&mut ui, "E04 [720p].mkv");
+    ui.handle(Message::SkipPair);
+    select(&mut ui, "未编号.mkv");
+    ui.preview.input.set_value("2");
+    assert!(ui.build_task().is_err(), "未应用的输入不得直接提交");
+    ui.handle(Message::AssignPair);
+    ui.handle(Message::BackToFiles);
+    assert!(ui.build_task().is_err());
+    ui.files.browser.move_item(1, 6);
+    ui.handle(Message::Start);
+    assert!(!ui.queue.busy());
+    assert!(!target.exists());
+    let task = ui.build_task().unwrap();
+    assert_eq!(task.pairs.len(), 4);
+    assert_eq!(task.pairs[0].target_name(), "ep2 - 标题2.mkv");
+
+    ui.handle(Message::Start);
+    let stale = ui.request_id;
+    ui.load_source(source.display().to_string());
+    ui.handle(Message::EpisodesCompleted {
+        request: stale,
+        subject,
+        result: Ok(episodes),
+    });
+    assert!(!ui.preview.panel.visible());
+    assert!(ui.build_task().is_err());
+    ui.show_page(super::super::PageKind::Task);
+    let start = Instant::now();
+    while ui.queue.busy() && start.elapsed() < Duration::from_secs(8) {
+        app::check();
+        while let Some(message) = ui.receiver.recv() {
+            ui.handle(message);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ui.queue.entries()[0].status, queue::Status::Completed);
+    let outputs = target.join("样本(2025)");
+    assert_eq!(fs::read_dir(&outputs).unwrap().count(), 12);
+    for (n, stem) in [(1, "E01"), (2, "未编号"), (3, "E03"), (4, "E04 [1080p]")] {
+        for ext in ["mkv", "sc.ass", "tc.ass"] {
+            let file = outputs.join(format!("ep{n} - 标题{n}.{ext}"));
+            assert_eq!(fs::read_to_string(file).unwrap(), format!("{stem}.{ext}"));
+        }
+    }
+    ui.wind.hide();
+}

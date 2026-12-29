@@ -132,7 +132,7 @@ impl Queue {
         entry.history = history;
         match result {
             Ok(report) => {
-                entry.done = entry.task.videos.len();
+                entry.done = entry.task.pairs.len();
                 entry.detail = report.summary(entry.task.mode);
                 entry.status = if report.complete() {
                     Status::Completed
@@ -154,6 +154,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::Pair;
     use crate::transfer::Mode;
 
     fn task() -> Task {
@@ -161,8 +162,7 @@ mod tests {
             title: "Test".into(),
             source: "src".into(),
             target: "dst".into(),
-            videos: vec!["e1.mkv".into()],
-            names: vec!["ep1".into()],
+            pairs: vec![Pair::new("e1.mkv", "ep1")],
             mode: Mode::Copy,
         }
     }

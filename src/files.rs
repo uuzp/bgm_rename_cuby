@@ -8,18 +8,28 @@ use std::path::Path;
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "avi", "mkv", "mov", "wmv", "flv", "webm"];
 const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "idx", "sup"];
 
-fn scan(dir: &Path, extensions: &[&str]) -> io::Result<Vec<String>> {
-    let mut files = Vec::new();
+#[derive(Default)]
+struct MediaFiles {
+    videos: Vec<String>,
+    subtitles: Vec<String>,
+}
+
+fn scan(dir: &Path, with_subtitles: bool) -> io::Result<MediaFiles> {
+    let mut files = MediaFiles::default();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
             continue;
         };
-        if !extensions
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(ext))
-            || !path.metadata()?.is_file()
-        {
+        let matches = |extensions: &[&str]| extensions.iter().any(|s| s.eq_ignore_ascii_case(ext));
+        let group = if matches(VIDEO_EXTENSIONS) {
+            &mut files.videos
+        } else if with_subtitles && matches(SUBTITLE_EXTENSIONS) {
+            &mut files.subtitles
+        } else {
+            continue;
+        };
+        if !path.metadata()?.is_file() {
             continue;
         }
         let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
@@ -28,13 +38,13 @@ fn scan(dir: &Path, extensions: &[&str]) -> io::Result<Vec<String>> {
                 "文件名并非有效 UTF-8，无法安全配对",
             )
         })?;
-        files.push(name.to_owned());
+        group.push(name.to_owned());
     }
     Ok(files)
 }
 
 pub fn videos(dir: &Path) -> io::Result<Vec<String>> {
-    let mut files = scan(dir, VIDEO_EXTENSIONS)?;
+    let mut files = scan(dir, false)?.videos;
     files.sort_by(|a, b| natural_cmp(a, b));
     Ok(files)
 }
@@ -74,14 +84,16 @@ fn natural_cmp(left: &str, right: &str) -> Ordering {
 pub struct Subtitles(HashMap<String, Vec<String>>);
 
 impl Subtitles {
-    pub fn scan(dir: &Path, videos: &[String]) -> io::Result<Self> {
+    pub fn scan(dir: &Path) -> io::Result<Self> {
+        // 未选中的视频也保留同名字幕的优先权，不能让短文件名抢到这些字幕。
+        let files = scan(dir, true)?;
         let mut index = Self::default();
-        for video in videos {
+        for video in files.videos {
             if let Some((stem, _)) = video.rsplit_once('.') {
                 index.0.entry(stem.to_owned()).or_default();
             }
         }
-        for name in scan(dir, SUBTITLE_EXTENSIONS)? {
+        for name in files.subtitles {
             index.insert(name);
         }
         Ok(index)

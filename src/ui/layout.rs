@@ -23,7 +23,7 @@ impl Cuby {
         let (sender, receiver) = app::channel::<Message>();
         let mut wind = Window::default()
             .with_size(1120, 704)
-            .with_label("Cuby  ·  番剧整理");
+            .with_label("Cuby  ·  0.6 配对预览");
         wind.set_color(CANVAS);
         let mut root = Flex::default_fill().column();
         root.set_pad(0);
@@ -45,9 +45,10 @@ impl Cuby {
         let files = files_card(sender);
         let (results, search_input) = results_card(sender);
         columns.end();
+        let preview = super::preview::Preview::new(sender);
         body.end();
 
-        let (footer, info_frame) = footer(sender);
+        let (footer, info_frame, start) = footer(sender);
         list_page.fixed(&footer, 70);
         list_page.end();
         let mut tasks = task_panel(sender);
@@ -68,6 +69,10 @@ impl Cuby {
             header,
             paths,
             list_page,
+            body,
+            columns,
+            preview,
+            start,
             tasks,
             files,
             results,
@@ -385,7 +390,7 @@ fn results_card(sender: app::Sender<Message>) -> (List, Input) {
     (results, input)
 }
 
-fn footer(sender: app::Sender<Message>) -> (Flex, Frame) {
+fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button) {
     let mut footer = Flex::default().column();
     footer.set_frame(FrameType::FlatBox);
     footer.set_color(PAPER);
@@ -411,12 +416,17 @@ fn footer(sender: app::Sender<Message>) -> (Flex, Frame) {
             Align::Left,
         );
     });
-    let mut start = button("开始整理", true, Some(icons::icon(icons::PLAY, PAPER, 18)));
-    start.emit(sender, Message::Start);
+    let mut start = button("配对预览", true, Some(icons::icon(icons::PLAY, PAPER, 18)));
+    start.set_callback(move |_| {
+        // 同一个位置会从预览切换成执行，双击的第二下不能直接入队。
+        if app::event() != Event::Released || !app::event_clicks() {
+            sender.send(Message::Start);
+        }
+    });
     bar.fixed(&start, 138);
     bar.end();
     footer.end();
-    (footer, status)
+    (footer, status, start)
 }
 
 pub(super) struct TaskPanel {
@@ -455,7 +465,7 @@ fn task_panel(sender: app::Sender<Message>) -> TaskPanel {
         title,
         include_str!("../../images/ui/queue.svg"),
         "暂无整理任务",
-        "在「文件整理」页点击「开始整理」添加任务",
+        "在「文件整理」页确认配对后添加任务",
         false,
     );
     tasks.browser.handle(move |_, event| {

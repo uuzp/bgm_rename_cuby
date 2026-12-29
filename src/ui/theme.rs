@@ -130,11 +130,13 @@ pub fn hover(w: &mut impl WidgetBase) {
 
 pub fn button(label: &str, primary: bool, icon: Option<SvgImage>) -> Button {
     let mut b = Button::default().with_label(label);
+    b.set_color(if primary { BLUE } else { CANVAS });
     let mut icon = icon;
     hover(&mut b);
     b.super_draw(false);
     b.draw(move |b| {
         let (x, y, w, h) = (b.x(), b.y(), b.w(), b.h());
+        let primary = b.color() == BLUE;
         let over = b.active() && app::event_inside_widget(b);
         let (bg, fg) = if !b.active() {
             (Color::from_hex(0xF1F4F9), Color::from_hex(0x98A7BC))

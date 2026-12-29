@@ -7,7 +7,9 @@ unsafe extern "system" {}
 
 mod bangumi_api;
 mod cli;
+mod episode_number;
 mod files;
+mod pairing;
 mod platform;
 mod queue;
 mod task;

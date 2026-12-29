@@ -38,6 +38,8 @@ impl Cuby {
     // 换目录和发起新搜索时，连同尚未返回的请求一起作废（包括同名搜索）。
     fn reset_search(&mut self) {
         self.request_id += 1;
+        self.preview.reset();
+        self.show_files();
         self.ui_mode = UiMode::Idle;
         self.results.clear("搜索番名，双击结果加载剧集");
         self.results.update_title("番剧搜索");
@@ -61,10 +63,10 @@ impl Cuby {
                 for file in files {
                     self.files.add(&file);
                 }
-                self.set_info(&format!(
-                    "已载入 {} 个视频，请搜索番剧并选择对应条目",
-                    self.files.browser.size()
-                ));
+                match self.files.browser.size() {
+                    0 => self.set_info("源目录中没有可处理的视频"),
+                    n => self.set_info(&format!("已载入 {n} 个视频，请搜索并双击选择番剧")),
+                }
             }
             Err(e) => self.set_info(&format!("读取源目录失败：{e}")),
         }
@@ -155,6 +157,7 @@ impl Cuby {
                 self.set_info("未找到正篇剧集，请选择其他条目")
             }
             Ok(episodes) => {
+                self.preview.reset();
                 self.results.clear("");
                 for name in episodes.formatted_names() {
                     self.results.add(&files::clean_filename(&name));
@@ -166,6 +169,9 @@ impl Cuby {
                 ));
                 self.results.update_title("剧集列表");
                 self.ui_mode = UiMode::EpisodeList { subject, episodes };
+                if self.files.browser.size() > 0 {
+                    self.open_preview();
+                }
             }
         }
     }
@@ -181,26 +187,10 @@ impl Cuby {
         let UiMode::EpisodeList { subject, episodes } = &self.ui_mode else {
             return Err("请先搜索并双击选择番剧".into());
         };
-        let videos = (1..=self.files.browser.size())
-            .map(|i| self.files.browser.text(i))
-            .collect::<Option<Vec<_>>>()
-            .ok_or("文件列表已改变，请重新选择源目录")?;
-        if videos.is_empty() {
-            return Err("源目录中没有可处理的视频".into());
+        if !self.preview.panel.visible() {
+            return Err("请先预览配对".into());
         }
-
-        // FLTK 把第二个按钮作为回车默认项；关闭对话框和回车均不得提交。
-        let names = episodes.formatted_names();
-        if videos.len() != names.len() {
-            let message = format!(
-                "文件 {} 个，正篇 {} 集。程序只按两列顺序配对，不会自动跳过缺集，多出的文件不处理。\n请确认顺序正确后再继续。",
-                videos.len(),
-                names.len()
-            );
-            if dialog::choice2_default(&message, "继续", "返回检查", "") != Some(0) {
-                return Err("未加入队列，请检查文件与剧集顺序".into());
-            }
-        }
+        let pairs = self.preview.confirmed_pairs()?;
 
         let title = format!("{}({})", subject.display_name(), episodes.year);
         let target = Path::new(&self.anime_path).join(files::clean_filename(&title));
@@ -221,8 +211,7 @@ impl Cuby {
             title,
             source,
             target,
-            videos,
-            names,
+            pairs,
             mode,
         })
     }
