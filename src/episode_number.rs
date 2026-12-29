@@ -3,7 +3,11 @@
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Hint {
     Episode(u64),
-    SeasonEpisode(u64),
+    SeasonEpisode {
+        season: u16,
+        number: u64,
+        explicit: bool,
+    },
     Extra,
     Unknown,
     Ambiguous,
@@ -27,11 +31,13 @@ pub fn parse(filename: &str) -> Hint {
         "総集編",
     ]
     .iter()
-    .any(|tag| stem.contains(tag))
-    {
+    .any(|tag| {
+        stem.match_indices(tag)
+            .any(|(i, word)| !stem[i + word.len()..].starts_with(char::is_alphabetic))
+    }) {
         return Hint::Extra;
     }
-    let mut seasonal = false;
+    let mut season_id = None;
     let mut previous = "";
     for word in stem
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -47,17 +53,18 @@ pub fn parse(filename: &str) -> Hint {
         };
         if let Some(season) = season {
             let (digits, rest) = split_digits(season);
-            if (1..=3).contains(&digits.len()) && (rest.is_empty() || rest.starts_with('e')) {
-                if digits.bytes().all(|b| b == b'0') {
-                    return Hint::Extra;
-                }
-                seasonal = true;
+            if (1..=3).contains(&digits.len())
+                && (rest.is_empty() || rest.starts_with('e'))
+                && let Some(stop) = note_season(&mut season_id, digits)
+            {
+                return stop;
             }
         }
         previous = word;
     }
 
     let mut result = Hint::Unknown;
+    let mut explicit = false;
     let mut rest = stem;
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         let before = &stem[..stem.len() - rest.len() + start];
@@ -70,6 +77,14 @@ pub fn parse(filename: &str) -> Hint {
         }
         let number = digits.parse::<u64>().expect("one to four ASCII digits");
         let tail = strip_revision(after);
+        if tail.trim_start().starts_with('季')
+            && let Some(stop) = note_season(&mut season_id, digits)
+        {
+            return stop;
+        }
+        if !marked && (1900..=2099).contains(&number) {
+            continue;
+        }
         if tail.trim_start().starts_with(['季', '部', '期', '章']) {
             continue;
         }
@@ -93,10 +108,26 @@ pub fn parse(filename: &str) -> Hint {
             return Hint::Ambiguous;
         }
         result = Hint::Episode(number);
+        explicit |= marked;
     }
-    match result {
-        Hint::Episode(n) if seasonal => Hint::SeasonEpisode(n),
+    match (result, season_id) {
+        (Hint::Episode(number), Some(season)) => Hint::SeasonEpisode {
+            season,
+            number,
+            explicit,
+        },
         _ => result,
+    }
+}
+
+fn note_season(season: &mut Option<u16>, digits: &str) -> Option<Hint> {
+    let n = digits.parse::<u16>().ok()?;
+    if n == 0 {
+        Some(Hint::Extra)
+    } else if season.replace(n).is_some_and(|previous| previous != n) {
+        Some(Hint::Ambiguous)
+    } else {
+        None
     }
 }
 
@@ -251,7 +282,9 @@ mod tests {
             ("SPY x FAMILY - 07.mkv", 7),
             ("Show [2024] [12] [10bit].mkv", 12),
             ("Show.05.1080p.WEB-DL.mkv", 5),
-            ("剧名 第2季 - 05 [10 bit].mkv", 5),
+            ("Show 2026 - 03 [1080p].mkv", 3),
+            ("Show.2026.E03.mkv", 3),
+            ("Show - 03 [BD特典音轨].mkv", 3),
             ("Show E03 [23.976fps].mkv", 3),
             ("Show E03 [DDP 5.1].mkv", 3),
         ] {
@@ -269,8 +302,23 @@ mod tests {
             ("Show S02 E13.mkv", 13),
             ("Show Season 2 Episode 13.mkv", 13),
         ] {
-            assert_eq!(parse(name), Hint::SeasonEpisode(n), "{name}");
+            assert!(
+                matches!(parse(name), Hint::SeasonEpisode { number, explicit:true, .. } if number == n),
+                "{name}"
+            );
         }
+        for name in ["剧名 第2季 - 05 [10 bit].mkv", "Show [S02][05].mkv"] {
+            assert_eq!(
+                parse(name),
+                Hint::SeasonEpisode {
+                    season: 2,
+                    number: 5,
+                    explicit: false
+                },
+                "{name}"
+            );
+        }
+        assert_eq!(parse("S01E01 [S02E01].mkv"), Hint::Ambiguous);
     }
 
     #[test]

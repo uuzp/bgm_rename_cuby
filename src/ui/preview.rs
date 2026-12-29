@@ -68,6 +68,7 @@ fn badge(status: Status) -> (&'static str, Color, Color) {
         Matched => ("已匹配", GREEN, Color::from_hex(0xE2F8F2)),
         Season => ("季内匹配", GREEN, Color::from_hex(0xE2F8F2)),
         NumberConflict => ("编号冲突", warning, warm),
+        MixedSeasons => ("多季混合", warning, warm),
         Ordered => ("按顺序", BLUE, TINT),
         Manual => ("手动指定", BLUE, TINT),
         Skipped => ("已跳过", MUTED, CANVAS),

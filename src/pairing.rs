@@ -29,6 +29,7 @@ pub enum Status {
     Matched,
     Season,
     NumberConflict,
+    MixedSeasons,
     Ordered,
     Manual,
     Extra,
@@ -146,6 +147,17 @@ impl Plan {
 
     /// 第一遍计算候选，第二遍统一处理重复，保证决定与同号文件的先后无关。
     fn resolve(&mut self) {
+        let mut season_ids = self.rows.iter().filter_map(|row| match row.hint {
+            Hint::SeasonEpisode { season, .. }
+                if self.edits.get(&row.video) != Some(&Choice::Skip) =>
+            {
+                Some(season)
+            }
+            _ => None,
+        });
+        let mixed = season_ids
+            .next()
+            .is_some_and(|first| season_ids.any(|n| n != first));
         let mut order = self.order.iter().copied();
         let mut counts = HashMap::new();
         for row in &mut self.rows {
@@ -158,11 +170,15 @@ impl Plan {
                     Some(n) => (Some(n), Status::Ordered),
                     None => (None, Status::OutOfRange),
                 },
-                (Hint::Episode(n) | Hint::SeasonEpisode(n), strategy) => {
+                (Hint::SeasonEpisode { .. }, _) if mixed => (None, Status::MixedSeasons),
+                (Hint::Episode(n) | Hint::SeasonEpisode { number: n, .. }, strategy) => {
                     let local = self.season.get(&n);
-                    let explicit = matches!(row.hint, Hint::SeasonEpisode(_));
+                    let explicit = matches!(row.hint, Hint::SeasonEpisode { explicit: true, .. });
                     match (strategy, local) {
                         (Strategy::Total, _) => (Some(n), Status::Matched),
+                        (Strategy::Number, None) if explicit && !self.season.is_empty() => {
+                            (None, Status::OutOfRange)
+                        }
                         (Strategy::Season, None) => (Some(n), Status::OutOfRange),
                         (_, None) => (Some(n), Status::Matched),
                         (_, Some(None)) => (None, Status::DuplicateMetadata),
@@ -341,6 +357,37 @@ mod tests {
         assert_eq!(p.pairs().count(), 1);
         p.set_strategy(Strategy::Total);
         assert_eq!(p.rows[0].number, Some(13));
+        assert_eq!(p.pairs().count(), 2);
+    }
+
+    #[test]
+    fn mixed_seasons_require_a_decision_and_partial_metadata_never_shifts_files() {
+        let mut p = plan(&["S01E01.mkv", "S02E02.mkv"], &[1, 2]);
+        assert!(p.rows.iter().all(|r| r.status == Status::MixedSeasons));
+        p.edit(0, Choice::Skip).unwrap();
+        assert_eq!(p.pairs().count(), 1);
+        p.edit(0, Choice::Auto).unwrap();
+        assert_eq!(p.pairs().count(), 0);
+
+        let episodes = Episodes {
+            items: vec![
+                Episode {
+                    sort: 13,
+                    ep: Some(1),
+                    name: String::new(),
+                    name_cn: String::new(),
+                },
+                Episode {
+                    sort: 14,
+                    ep: None,
+                    name: String::new(),
+                    name_cn: String::new(),
+                },
+            ],
+        };
+        let mut p = Plan::new(vec!["S02E13.mkv".into(), "S02E14.mkv".into()], &episodes);
+        assert_eq!(p.pairs().count(), 0);
+        p.set_strategy(Strategy::Total);
         assert_eq!(p.pairs().count(), 2);
     }
 
