@@ -17,7 +17,8 @@ struct MediaFiles {
 fn scan(dir: &Path, with_subtitles: bool) -> io::Result<MediaFiles> {
     let mut files = MediaFiles::default();
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
         let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
             continue;
         };
@@ -29,7 +30,7 @@ fn scan(dir: &Path, with_subtitles: bool) -> io::Result<MediaFiles> {
         } else {
             continue;
         };
-        if !path.metadata()?.is_file() {
+        if !entry.file_type()?.is_file() {
             continue;
         }
         let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
@@ -81,7 +82,12 @@ fn natural_cmp(left: &str, right: &str) -> Ordering {
 
 /// 每次执行只扫一次字幕；优先精确匹配，避免将 Show.01.ass 同时分配给 Show.mkv。
 #[derive(Default)]
-pub struct Subtitles(HashMap<String, Vec<String>>);
+pub struct Subtitles {
+    files: HashMap<String, Vec<String>>,
+    // 区分大小写的目录中可能存在多个变体，不能任取其一。
+    #[cfg(windows)]
+    folded: HashMap<String, Option<String>>,
+}
 
 impl Subtitles {
     pub fn scan(dir: &Path) -> io::Result<Self> {
@@ -90,7 +96,7 @@ impl Subtitles {
         let mut index = Self::default();
         for video in files.videos {
             if let Some((stem, _)) = video.rsplit_once('.') {
-                index.0.entry(stem.to_owned()).or_default();
+                index.add_video(stem);
             }
         }
         for name in files.subtitles {
@@ -99,27 +105,59 @@ impl Subtitles {
         Ok(index)
     }
 
+    fn add_video(&mut self, stem: &str) {
+        self.files.entry(stem.to_owned()).or_default();
+        #[cfg(windows)]
+        self.folded
+            .entry(stem.to_ascii_lowercase())
+            .and_modify(|existing| {
+                if existing.as_deref() != Some(stem) {
+                    *existing = None;
+                }
+            })
+            .or_insert_with(|| Some(stem.to_owned()));
+    }
+
+    fn owner<'a>(&'a self, stem: &str) -> Option<&'a str> {
+        if let Some((name, _)) = self.files.get_key_value(stem) {
+            return Some(name);
+        }
+        #[cfg(windows)]
+        if let Some(name) = self.folded.get(&stem.to_ascii_lowercase()) {
+            return name.as_deref();
+        }
+        // 不把 .03、.EP03 或 .1080p 当成语言，尤其是同名视频被移走后。
+        let (video, lang) = stem.rsplit_once('.')?;
+        if lang.is_empty()
+            || lang.len() > 12
+            || !lang
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '_' | '-'))
+        {
+            return None;
+        }
+        if let Some((name, _)) = self.files.get_key_value(video) {
+            return Some(name);
+        }
+        #[cfg(windows)]
+        if let Some(name) = self.folded.get(&video.to_ascii_lowercase()) {
+            return name.as_deref();
+        }
+        None
+    }
+
     fn insert(&mut self, name: String) {
         let Some((stem, _)) = name.rsplit_once('.') else {
             return;
         };
-        if let Some(files) = self.0.get_mut(stem) {
-            files.push(name);
-        } else if let Some((video, lang)) = stem.rsplit_once('.')
-            && !lang.is_empty()
-            && lang.len() <= 10
-            && lang
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
-            && let Some(files) = self.0.get_mut(video)
-        {
-            files.push(name);
+        if let Some(owner) = self.owner(stem).map(str::to_owned) {
+            self.files.get_mut(&owner).unwrap().push(name);
         }
     }
 
     pub fn matching<'a>(&'a self, stem: &str) -> impl Iterator<Item = (&'a str, &'a str)> {
         let len = stem.len();
-        self.0
+        self.files
             .get(stem)
             .into_iter()
             .flatten()
@@ -234,7 +272,7 @@ mod tests {
     fn exact_stem_takes_priority_over_language_suffix() {
         let mut index = Subtitles::default();
         for stem in ["剧名", "剧名.01"] {
-            index.0.insert(stem.into(), vec![]);
+            index.add_video(stem);
         }
         for name in ["剧名.01.ass", "剧名.01.zh-Hans.SRT", "剧名.01.非法!.ass"] {
             index.insert(name.into());
@@ -247,6 +285,44 @@ mod tests {
                 ("剧名.01.zh-Hans.SRT", ".zh-Hans.SRT")
             ]
         );
+    }
+
+    #[test]
+    fn orphaned_episode_subtitles_do_not_fall_back_to_a_shorter_video() {
+        let mut index = Subtitles::default();
+        index.add_video("Show");
+        for name in [
+            "Show.03.ass",
+            "Show.EP03.srt",
+            "Show.1080p.ass",
+            "Show.zh-Hans.ass",
+        ] {
+            index.insert(name.into());
+        }
+        assert_eq!(
+            index.matching("Show").collect::<Vec<_>>(),
+            [("Show.zh-Hans.ass", ".zh-Hans.ass")]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn subtitle_case_fallback_requires_one_owner() {
+        let mut index = Subtitles::default();
+        index.add_video("show");
+        index.add_video("Show.03");
+        for name in ["show.03.ass", "show.03.zh-Hans.ass", "SHOW.en.srt"] {
+            index.insert(name.into());
+        }
+        assert_eq!(
+            index.matching("show").collect::<Vec<_>>(),
+            [("SHOW.en.srt", ".en.srt")]
+        );
+        assert_eq!(index.matching("Show.03").count(), 2);
+        index.add_video("SHOW.03");
+        index.insert("sHow.03.ja.srt".into());
+        assert_eq!(index.matching("Show.03").count(), 2);
+        assert_eq!(index.matching("SHOW.03").count(), 0);
     }
 
     #[test]

@@ -96,6 +96,7 @@ dependencies = [
  "miniserde",
  "native-tls",
  "png",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

@@ -121,7 +121,7 @@ impl Cuby {
             self.set_info(&format!("任务 #{id} 已重新入队：#{new_id}"));
             self.start_next();
         } else {
-            dialog::message_default("只能重试失败或部分完成的任务");
+            dialog::message_default("只能重试该任务最近一次失败或部分完成的记录");
         }
     }
 
@@ -169,7 +169,7 @@ impl Cuby {
             ),
             (
                 &mut self.tasks.retry,
-                entry.is_some_and(|e| e.status.retryable()),
+                entry.is_some_and(|e| self.queue.can_retry(e)),
             ),
         ] {
             if enabled {

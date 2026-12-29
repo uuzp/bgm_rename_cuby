@@ -72,11 +72,22 @@ impl Queue {
         self.push(Arc::new(task), History::default())
     }
 
+    /// 同一任务只允许从最近一次尝试继续。移除尚未开始的重试后，上一条自动恢复。
+    pub fn can_retry(&self, entry: &Entry) -> bool {
+        entry.status.retryable()
+            && !self
+                .entries
+                .iter()
+                .rev()
+                .take_while(|other| other.id > entry.id)
+                .any(|other| Arc::ptr_eq(&other.task, &entry.task))
+    }
+
     pub fn retry(&mut self, id: u64) -> Option<u64> {
         let entry = self
             .entries
             .iter()
-            .find(|e| e.id == id && e.status.retryable())?;
+            .find(|e| e.id == id && self.can_retry(e))?;
         Some(self.push(entry.task.clone(), entry.history.clone()))
     }
 
@@ -165,6 +176,28 @@ mod tests {
             pairs: vec![Pair::new("e1.mkv", "ep1")],
             mode: Mode::Copy,
         }
+    }
+
+    #[test]
+    fn retry_uses_only_the_latest_history_even_when_an_older_attempt_is_selected() {
+        let mut queue = Queue::default();
+        let first = queue.add(task());
+        let (_, _, history) = queue.start_next().unwrap();
+        queue.finish(first, history, Err("offline".into())).unwrap();
+        let cancelled = queue.retry(first).unwrap();
+        assert!(queue.retry(first).is_none());
+        assert!(queue.remove(cancelled));
+        let second = queue.retry(first).unwrap();
+        let (_, _, history) = queue.start_next().unwrap();
+        assert!(queue.retry(first).is_none());
+        queue
+            .finish(second, history, Err("offline".into()))
+            .unwrap();
+        assert!(queue.retry(first).is_none());
+        let third = queue.retry(second).unwrap();
+        let (_, _, history) = queue.start_next().unwrap();
+        queue.finish(third, history, Ok(Report::default())).unwrap();
+        assert!(queue.retry(second).is_none());
     }
 
     #[test]

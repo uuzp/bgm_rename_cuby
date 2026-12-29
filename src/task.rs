@@ -106,6 +106,23 @@ impl Report {
 }
 
 impl Task {
+    pub fn check_target(&self) -> Result<(), String> {
+        if self.target.is_dir() {
+            let source = self
+                .source
+                .canonicalize()
+                .map_err(|e| format!("无法检查源目录：{e}"))?;
+            let target = self
+                .target
+                .canonicalize()
+                .map_err(|e| format!("无法检查目标目录：{e}"))?;
+            if source == target {
+                return Err("输出番剧文件夹与源目录相同，请更换目标目录".into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn run(
         &self,
         history: &mut History,
@@ -114,6 +131,7 @@ impl Task {
         if self.pairs.is_empty() {
             return Err("没有可执行的配对".into());
         }
+        self.check_target()?;
         let subtitles =
             Subtitles::scan(&self.source).map_err(|e| format!("读取源目录失败：{e}"))?;
         std::fs::create_dir_all(&self.target).map_err(|e| format!("创建目标目录失败：{e}"))?;
@@ -259,6 +277,21 @@ mod tests {
         assert_eq!(
             fs::read(task.target.join("ep1.en.ass")).unwrap(),
             b"Show.en.ass"
+        );
+    }
+
+    #[test]
+    fn final_output_folder_must_not_be_the_source() {
+        let dir = TestDir::new();
+        let mut task = sample(&dir);
+        task.target = task.source.join(".");
+        assert!(task.run(&mut History::default(), |_, _| panic!()).is_err());
+        assert_eq!(fs::read_dir(&task.source).unwrap().count(), 5);
+        task.target = task.source.join("整理");
+        assert!(
+            task.run(&mut History::default(), |_, _| {})
+                .unwrap()
+                .complete()
         );
     }
 

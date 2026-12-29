@@ -147,12 +147,14 @@ impl Cuby {
         } else {
             Mode::HardLink
         };
-        Ok(Task {
+        let task = Task {
             title,
             source,
             target,
             pairs,
             mode,
-        })
+        };
+        task.check_target()?;
+        Ok(task)
     }
 }

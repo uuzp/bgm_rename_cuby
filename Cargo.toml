@@ -10,6 +10,7 @@ icon = []
 
 [dependencies]
 miniserde = "0.1.45"
+tempfile = "3.24"
 # 普通构建使用预编译包；精简构建通过 CFLTK_BUNDLE_DIR 提供同一套静态库。
 fltk = { version = "1.5.22", default-features = false, features = ["fltk-bundled"] }
 # 共用底层绑定，避免注册通用图片解码器。
