@@ -16,11 +16,14 @@ pub(super) const HEIGHT: i32 = 60;
 pub(super) struct DragArea {
     pub brand: Frame,
     pub gap: Frame,
+    pub menu_layer: Frame,
 }
 
 impl DragArea {
     fn contains(&self, x: i32, y: i32) -> bool {
-        (0..HEIGHT).contains(&y)
+        // 菜单展开时，标题栏空白处的首次点击也应收起菜单，而不是开始拖动。
+        !self.menu_layer.visible()
+            && (0..HEIGHT).contains(&y)
             && (x < self.brand.x() + self.brand.w()
                 || (self.gap.x()..self.gap.x() + self.gap.w()).contains(&x))
     }

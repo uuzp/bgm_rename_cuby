@@ -18,7 +18,7 @@
 
 从资源管理器复制的路径可以带双引号。长路径在编辑时完整保留，移开焦点后可悬停查看。更换或清空源目录会清除旧列表和配对；只改目标目录会保留手动修正，不影响已入队任务。目标目录可以暂时不存在，执行整理时才会创建。
 
-拖动左上角的 Cuby 标志或顶栏空白处可移动窗口，双击可最大化或还原。
+拖动左上角的 Cuby 标志或顶栏空白处可移动窗口，双击可最大化或还原。顶栏菜单和任务右键菜单均可用 ↑ / ↓ 选择、回车确认，按 Esc 或点击菜单外部收起。
 
 ### 配对规则
 
@@ -78,7 +78,13 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-默认测试不访问 Bangumi。需要实际检查短篇和长篇接口时，可单独运行 `cargo test --locked live_metadata -- --ignored --nocapture`。在 Windows 桌面可分别运行 `cargo test --locked editable_directories -- --ignored` 和 `cargo test --locked preview_to_queue -- --ignored`，用临时样本检查目录编辑、预览和队列。
+默认测试不访问 Bangumi。需要实际检查短篇和长篇接口时，可单独运行 `cargo test --locked live_metadata -- --ignored --nocapture`。在 Windows 桌面可分别运行以下离线检查：
+
+```sh
+cargo test --locked popup_navigation -- --ignored
+cargo test --locked editable_directories -- --ignored
+cargo test --locked preview_to_queue -- --ignored
+```
 
 ### Windows x64 精简构建
 
@@ -120,6 +126,7 @@ python scripts/build_windows.py --test
 
 ### v0.6.0-alpha.1 · 配对预览
 
+- 顶栏菜单和任务右键菜单使用统一的圆角卡片、图标和键盘导航，任务菜单与工具栏同步禁用不可用的操作。
 - 源目录和目标目录支持直接编辑、粘贴或浏览选择，启动时可按顺序传入两个路径，兼容原有 `-b` 和 `-a` 参数。
 - 增加按集号匹配、未配正篇汇总、重复集提示、逐行指定与跳过。
 - 将预览确认的文件与目标名一起入队，避免漏集后整体错位。字幕与重试使用同一份配对。

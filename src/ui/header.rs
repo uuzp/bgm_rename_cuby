@@ -2,10 +2,9 @@ use super::{Message, PageKind, chrome, icons, theme::*};
 use fltk::{
     app,
     button::Button,
-    enums::{Align, Color, FrameType},
+    enums::{Align, Color, Event, FrameType, Key},
     frame::Frame,
     group::Flex,
-    menu::MenuButton,
     prelude::*,
 };
 
@@ -42,6 +41,7 @@ fn tab(sender: app::Sender<Message>, name: &str, path: &str, event: Message) -> 
 
 pub(super) struct Header {
     pub bar: Flex,
+    pub menu: Button,
     files: Button,
     tasks: Button,
 }
@@ -61,7 +61,7 @@ impl Header {
 pub(super) fn header(
     sender: app::Sender<Message>,
     wind: &mut fltk::window::Window,
-) -> (Header, chrome::DragArea) {
+) -> (Header, Frame, Frame) {
     let mut bar = Flex::default().row();
     bar.set_margins(22, 0, 12, 0);
     bar.set_pad(4);
@@ -85,42 +85,58 @@ pub(super) fn header(
     bar.fixed(&tasks, 122);
     let gap = spacer();
 
-    let mut menu = MenuButton::default().with_label("菜单");
-    menu.add_choice("注册右键菜单|注销右键菜单|_关于 Cuby|退出");
-    menu.set_text_size(14);
-    menu.set_text_color(INK);
-    menu.set_color(PAPER);
-    menu.set_selection_color(TINT);
-    menu.set_callback(move |m| match m.value() {
-        0 => sender.send(Message::Register),
-        1 => sender.send(Message::Logout),
-        2 => sender.send(Message::About),
-        3 => sender.send(Message::Exit),
-        _ => (),
+    let mut menu = Button::default().with_label("菜单");
+    menu.emit(sender, Message::ShowMenu { keyboard: false });
+    menu.super_handle_first(false);
+    menu.handle(move |b, event| {
+        if event == Event::KeyDown
+            && (matches!(app::event_key(), Key::Enter | Key::KPEnter | Key::Down)
+                || app::event_key() == Key::from_char(' '))
+        {
+            sender.send(Message::ShowMenu { keyboard: true });
+            return true;
+        }
+        if matches!(
+            event,
+            Event::Enter | Event::Leave | Event::Focus | Event::Unfocus
+        ) {
+            b.redraw();
+        }
+        false
     });
     let mut glyph = icons::icon(icons::MENU, BODY, 18);
+    let mut active = icons::icon(icons::MENU, BLUE, 18);
     menu.super_draw(false);
-    hover(&mut menu);
     menu.draw(move |m| {
         let (x, y, w, h) = (m.x(), m.y(), m.w(), m.h());
         fill(x, y, w, h, PAPER);
-        if app::event_inside_widget(m) || m.has_focus() {
+        if m.value() || app::event_inside_widget(m) || m.has_focus() {
             rounded(x, y + 13, w, h - 26, 8, TINT);
         }
-        glyph.draw(x + 11, y + (h - 18) / 2, 18, 18);
+        let (icon, color) = if m.value() {
+            (&mut active, BLUE)
+        } else {
+            (&mut glyph, BODY)
+        };
+        icon.draw(x + 11, y + (h - 18) / 2, 18, 18);
         text(
             "菜单",
             (x + 37, y, w - 37, h),
             NORMAL,
             14,
-            BODY,
+            color,
             Align::Left,
         );
     });
     bar.fixed(&menu, 78);
     chrome::controls(&mut bar, wind, sender);
     bar.end();
-    let mut header = Header { bar, files, tasks };
+    let mut header = Header {
+        bar,
+        files,
+        tasks,
+        menu,
+    };
     header.select(PageKind::List);
-    (header, chrome::DragArea { brand, gap })
+    (header, brand, gap)
 }

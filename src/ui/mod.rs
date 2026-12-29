@@ -8,6 +8,7 @@ mod header;
 mod icons;
 mod layout;
 mod library;
+mod menu;
 mod paths;
 mod preview;
 mod tasks;
@@ -15,6 +16,10 @@ mod theme;
 
 #[derive(Clone)]
 enum Message {
+    ShowMenu {
+        keyboard: bool,
+    },
+    DismissMenu,
     Register,
     Logout,
     About,
@@ -83,6 +88,7 @@ struct Cuby {
     sender: app::Sender<Message>,
     wind: Window,
     header: header::Header,
+    menu: menu::Popup,
     paths: paths::Paths,
     list_page: Flex,
     body: Flex,
@@ -127,6 +133,8 @@ pub fn run(args: CliArgs) {
 impl Cuby {
     fn handle(&mut self, msg: Message) {
         match msg {
+            Message::ShowMenu { keyboard } => self.show_menu(keyboard),
+            Message::DismissMenu => self.dismiss_menu(),
             Message::Minimize => self.wind.iconize(),
             Message::ToggleMaximize => {
                 if self.wind.maximize_active() {

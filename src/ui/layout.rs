@@ -10,7 +10,6 @@ use fltk::{
     group::{Flex, Group},
     image::SvgImage,
     input::Input,
-    menu::MenuButton,
     misc::Progress,
     prelude::*,
     window::Window,
@@ -27,7 +26,7 @@ impl Cuby {
         wind.set_color(CANVAS);
         let mut root = Flex::default_fill().column();
         root.set_pad(0);
-        let (header, drag_area) = header::header(sender, &mut wind);
+        let (header, brand, gap) = header::header(sender, &mut wind);
         root.fixed(&header.bar, chrome::HEIGHT);
         root.fixed(&rule(), 1);
 
@@ -56,17 +55,26 @@ impl Cuby {
         pages.end();
         root.end();
 
+        let menu = super::menu::Popup::new(&mut wind, sender);
         wind.resizable(&root);
         wind.end();
         wind.size_range(chrome::MIN_WIDTH, chrome::MIN_HEIGHT, 0, 0);
         wind.set_callback(move |_| sender.send(Message::Exit));
-        chrome::show(&mut wind, drag_area);
+        chrome::show(
+            &mut wind,
+            chrome::DragArea {
+                brand,
+                gap,
+                menu_layer: menu.layer.clone(),
+            },
+        );
         Self {
             app,
             sender,
             receiver,
             wind,
             header,
+            menu,
             paths,
             list_page,
             body,
@@ -87,6 +95,7 @@ impl Cuby {
     }
 
     pub(super) fn show_page(&mut self, page: PageKind) {
+        self.dismiss_menu();
         self.active_page = page;
         self.header.select(page);
         match page {
@@ -432,7 +441,6 @@ pub(super) struct TaskPanel {
     pub page: Flex,
     pub list: List,
     pub summary: Flex,
-    pub menu: MenuButton,
     pub progress: Progress,
     pub status: Frame,
     pub open: Button,
@@ -471,8 +479,8 @@ fn task_panel(sender: app::Sender<Message>) -> TaskPanel {
         if event == Event::Push {
             sender.send(if app::event_button() == 3 {
                 Message::TaskBrowserRightClick {
-                    x: app::event_x_root(),
-                    y: app::event_y_root(),
+                    x: app::event_x(),
+                    y: app::event_y(),
                 }
             } else {
                 Message::TaskBrowserPush
@@ -531,17 +539,10 @@ fn task_panel(sender: app::Sender<Message>) -> TaskPanel {
     summary.hide();
     page.end();
 
-    // 弹出菜单不是布局中的一行。
-    let mut menu = MenuButton::new(0, 0, 1, 1, None);
-    menu.add_choice("打开目录|移除|重试");
-    menu.set_color(PAPER);
-    menu.set_selection_color(TINT);
-    menu.hide();
     TaskPanel {
         page,
         summary,
         list: tasks,
-        menu,
         progress,
         status,
         open,

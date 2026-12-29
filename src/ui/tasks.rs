@@ -83,28 +83,6 @@ impl Cuby {
         self.refresh_tasks();
     }
 
-    pub(super) fn task_menu(&mut self, x: i32, y: i32) {
-        self.select_task();
-        if self.selected_task().is_none() {
-            return;
-        }
-        self.tasks
-            .menu
-            .resize(x - self.wind.x(), y - self.wind.y(), 1, 1);
-        match self
-            .tasks
-            .menu
-            .popup()
-            .and_then(|item| item.label())
-            .as_deref()
-        {
-            Some("打开目录") => self.open_task_folder(),
-            Some("移除") => self.remove_task(),
-            Some("重试") => self.retry_task(),
-            _ => (),
-        }
-    }
-
     pub(super) fn open_task_folder(&mut self) {
         let Some(entry) = self.selected_task() else {
             return;

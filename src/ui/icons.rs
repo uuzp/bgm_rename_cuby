@@ -70,6 +70,13 @@ pub const ARROW: &str = "M3 12h17m-6-6 6 6-6 6";
 pub const INFO: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v5m0-9v.3";
 pub const SEARCH: &str = "M17 10A7 7 0 1 1 3 10a7 7 0 0 1 14 0M15 15l6 6";
 pub const MENU: &str = "M3 6h18M3 12h18M3 18h18";
+pub const ADD_MENU: &str = "M13 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M7 8h10M7 12h5M7 16h3m5 2h7m-3.5-3.5v7";
+pub const REMOVE_MENU: &str =
+    "M13 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7M7 8h10M7 12h5M7 16h3m5 2h7";
+pub const EXTERNAL: &str = "M6 18 18 6M7 6h11v11";
+pub const POWER: &str = "M12 3v9M6.5 5.8a9 9 0 1 0 11 0";
+pub const RETRY: &str = "M3 5v6h6M3.5 10a9 9 0 1 1 1.7 8";
+pub const REMOVE: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12h8";
 pub const PLAY: &str = "M6 4l13 8-13 8z";
 
 pub fn icon(path: &str, color: Color, size: i32) -> SvgImage {
