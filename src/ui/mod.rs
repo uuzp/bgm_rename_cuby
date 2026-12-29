@@ -8,6 +8,7 @@ mod header;
 mod icons;
 mod layout;
 mod library;
+mod paths;
 mod preview;
 mod tasks;
 mod theme;
@@ -20,8 +21,8 @@ enum Message {
     Exit,
     Minimize,
     ToggleMaximize,
-    ChooseTarget,
-    ChooseSource,
+    BrowsePath(paths::Directory),
+    ApplyPath(paths::Directory),
     Search,
     Start,
     BackToFiles,
@@ -82,7 +83,7 @@ struct Cuby {
     sender: app::Sender<Message>,
     wind: Window,
     header: header::Header,
-    paths: header::Paths,
+    paths: paths::Paths,
     list_page: Flex,
     body: Flex,
     columns: Flex,
@@ -94,9 +95,6 @@ struct Cuby {
     search_input: Input,
     info_frame: Frame,
     receiver: app::Receiver<Message>,
-
-    base_path: String,
-    anime_path: String,
 
     ui_mode: UiMode,
 
@@ -114,11 +112,7 @@ enum PageKind {
 
 pub fn run(args: CliArgs) {
     let mut ui = Cuby::new();
-    ui.anime_path = args.anime_path.unwrap_or_default();
-    ui.paths.update(&ui.base_path, &ui.anime_path);
-    if let Some(source) = args.base_path {
-        ui.load_source(source);
-    }
+    ui.load_paths(args);
     while ui.app.wait() {
         // 多个后台进度通知可能共用一次唤醒。
         while let Some(message) = ui.receiver.recv() {
@@ -149,18 +143,21 @@ impl Cuby {
                 );
             }
             Message::Exit => self.wind.hide(),
-            Message::Register if self.anime_path.is_empty() => self.set_info("请先选择目标目录"),
-            Message::Register => {
-                show_menu_result(platform::register(&self.anime_path), "右键菜单已注册")
-            }
+            Message::Register => match self.paths.target_dir() {
+                Ok(path) => match path.to_str() {
+                    Some(target) => show_menu_result(platform::register(target), "右键菜单已注册"),
+                    None => self.set_info("目标目录编码无效"),
+                },
+                Err(e) => self.set_info(&e),
+            },
             Message::Logout => show_menu_result(platform::unregister(), "右键菜单已注销"),
             Message::About => {
                 if let Err(e) = platform::open_url("https://github.com/uuzp/bgm_rename_cuby") {
                     self.set_info(&format!("打开项目主页失败：{e}"));
                 }
             }
-            Message::ChooseTarget => self.choose_target(),
-            Message::ChooseSource => self.choose_source(),
+            Message::BrowsePath(kind) => self.browse_path(kind),
+            Message::ApplyPath(kind) => self.apply_path(kind),
             Message::Search => self.search(),
             Message::Start if self.preview.panel.visible() => self.enqueue(),
             Message::Start => self.open_preview(),

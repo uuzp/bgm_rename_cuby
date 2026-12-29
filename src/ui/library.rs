@@ -6,71 +6,16 @@ use crate::{
     transfer::{self, Mode},
 };
 use fltk::{dialog, prelude::*};
-use std::path::{Path, PathBuf};
-
-fn choose_folder(title: &str) -> Option<String> {
-    let mut dialog = dialog::NativeFileChooser::new(dialog::FileDialogType::BrowseDir);
-    dialog.set_title(title);
-    dialog.show();
-    let path = dialog.filename();
-    if !path.is_dir() {
-        return None;
-    }
-    path.into_os_string().into_string().ok()
-}
 
 impl Cuby {
-    pub(super) fn choose_target(&mut self) {
-        if let Some(target) = choose_folder("选择目标目录（A）") {
-            self.show_page(super::PageKind::List);
-            self.anime_path = target;
-            self.paths.update(&self.base_path, &self.anime_path);
-            self.set_info("已选择目标目录");
-        }
-    }
-
-    pub(super) fn choose_source(&mut self) {
-        if let Some(source) = choose_folder("选择源目录（B）") {
-            self.load_source(source);
-        }
-    }
-
     // 换目录和发起新搜索时，连同尚未返回的请求一起作废（包括同名搜索）。
-    fn reset_search(&mut self) {
+    pub(super) fn reset_search(&mut self) {
         self.request_id += 1;
         self.preview.reset();
         self.show_files();
         self.ui_mode = UiMode::Idle;
         self.results.clear("搜索番名，双击结果加载剧集");
         self.results.update_title("番剧搜索");
-    }
-
-    pub(super) fn load_source(&mut self, source: String) {
-        self.show_page(super::PageKind::List);
-        self.reset_search();
-        self.files.clear("当前目录没有可处理的视频");
-        self.base_path = source;
-        self.paths.update(&self.base_path, &self.anime_path);
-        let path = Path::new(&self.base_path);
-        let folder = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let query = files::extract_anime_name(folder).unwrap_or_else(|| folder.to_owned());
-        self.search_input.set_value(&query);
-        match files::videos(path) {
-            Ok(files) => {
-                for file in files {
-                    self.files.add(&file);
-                }
-                match self.files.browser.size() {
-                    0 => self.set_info("源目录中没有可处理的视频"),
-                    n => self.set_info(&format!("已载入 {n} 个视频，请搜索并双击选择番剧")),
-                }
-            }
-            Err(e) => self.set_info(&format!("读取源目录失败：{e}")),
-        }
-        self.files.update_title("本地文件");
     }
 
     pub(super) fn search(&mut self) {
@@ -177,13 +122,8 @@ impl Cuby {
     }
 
     pub(super) fn build_task(&self) -> Result<Task, String> {
-        let source = PathBuf::from(&self.base_path);
-        if !source.is_dir() {
-            return Err("请选择有效的源目录（B）".into());
-        }
-        if self.anime_path.is_empty() {
-            return Err("请选择目标目录（A）".into());
-        }
+        let source = self.paths.source_dir()?;
+        let root = self.paths.target_dir()?;
         let UiMode::EpisodeList { subject, episodes } = &self.ui_mode else {
             return Err("请先搜索并双击选择番剧".into());
         };
@@ -193,7 +133,7 @@ impl Cuby {
         let pairs = self.preview.confirmed_pairs()?;
 
         let title = format!("{}({})", subject.display_name(), episodes.year);
-        let target = Path::new(&self.anime_path).join(files::clean_filename(&title));
+        let target = root.join(files::clean_filename(&title));
         let mode = if transfer::different_volumes(&source, &target) {
             let message = format!(
                 "源目录和目标目录不在同一卷，无法硬链接。复制视频需要额外空间和时间。\n\n源：{}\n目标：{}\n\n是否继续？",

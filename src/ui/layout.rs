@@ -38,7 +38,7 @@ impl Cuby {
         let mut body = Flex::default().column();
         body.set_margins(22, 18, 22, 18);
         body.set_pad(16);
-        let paths = header::paths(sender);
+        let paths = super::paths::Paths::new(sender);
         body.fixed(&paths.bar, 80);
         let mut columns = Flex::default().row();
         columns.set_pad(16);
@@ -78,8 +78,6 @@ impl Cuby {
             results,
             search_input,
             info_frame,
-            base_path: String::new(),
-            anime_path: String::new(),
             ui_mode: UiMode::Idle,
             request_id: 0,
             queue: Queue::default(),
@@ -276,7 +274,7 @@ fn files_card(sender: app::Sender<Message>) -> List {
         title,
         include_str!("../../images/ui/files.svg"),
         "还没有视频文件",
-        "选择源目录，载入要整理的视频",
+        "输入或选择源目录，载入要整理的视频",
         true,
     );
     let mut drag_item = 0;
@@ -403,7 +401,8 @@ fn footer(sender: app::Sender<Message>) -> (Flex, Frame, Button) {
     let mut i = icons::icon(icons::INFO, MUTED, 18);
     badge.draw(move |f| i.draw(f.x(), f.y() + (f.h() - 18) / 2, 18, 18));
     bar.fixed(&badge, 18);
-    let mut status = Frame::default().with_label("请选择源目录和目标目录");
+    let mut status =
+        Frame::default().with_label("输入目录后按回车应用，也可以点「浏览」选择文件夹");
     status.super_draw(false);
     status.draw(|f| {
         fill(f.x(), f.y(), f.w(), f.h(), PAPER);

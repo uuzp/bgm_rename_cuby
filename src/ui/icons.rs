@@ -66,7 +66,6 @@ pub const TARGET: &str =
     "M21 12V9a2 2 0 0 0-2-2h-6l-3-3H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7m1-4h9m-4-4 4 4-4 4";
 pub const TV: &str = "M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2M8 3l4 4 4-4M8 12v3m8-3v3";
 pub const FILM: &str = "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M3 9h18M9 4 6 9m10-5-3 5m-3 4 4 2-4 2z";
-pub const CHEVRON: &str = "M9 6l6 6-6 6";
 pub const ARROW: &str = "M3 12h17m-6-6 6 6-6 6";
 pub const INFO: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v5m0-9v.3";
 pub const SEARCH: &str = "M17 10A7 7 0 1 1 3 10a7 7 0 0 1 14 0M15 15l6 6";

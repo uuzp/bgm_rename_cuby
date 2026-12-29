@@ -380,6 +380,10 @@ impl Cuby {
     }
 
     pub(super) fn open_preview(&mut self) {
+        if let Err(e) = self.paths.source_dir() {
+            self.set_info(&e);
+            return;
+        }
         let UiMode::EpisodeList { subject, episodes } = &self.ui_mode else {
             self.set_info("请先搜索并双击选择番剧");
             return;

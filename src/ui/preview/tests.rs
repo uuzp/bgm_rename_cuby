@@ -39,8 +39,10 @@ fn preview_to_queue() {
         &subject,
     );
     let mut ui = Cuby::new();
-    ui.anime_path = target.display().to_string();
-    ui.load_source(source.display().to_string());
+    ui.load_paths(crate::cli::CliArgs {
+        base_path: Some(source.display().to_string()),
+        anime_path: Some(dir.join("原目标").display().to_string()),
+    });
     ui.show_episodes(subject.clone(), Ok(episodes.clone()));
     app::check();
     assert!(ui.preview.panel.visible());
@@ -67,6 +69,12 @@ fn preview_to_queue() {
     ui.preview.input.set_value("2");
     assert!(ui.build_task().is_err(), "未应用的输入不得直接提交");
     ui.handle(Message::AssignPair);
+    // 仅改目标目录不能丢掉刚才的跳过和手动指定。
+    ui.load_paths(crate::cli::CliArgs {
+        base_path: None,
+        anime_path: Some(target.display().to_string()),
+    });
+    assert_eq!(ui.build_task().unwrap().pairs.len(), 4);
     ui.handle(Message::BackToFiles);
     assert!(ui.build_task().is_err());
     ui.files.browser.move_item(1, 6);
@@ -79,7 +87,10 @@ fn preview_to_queue() {
 
     ui.handle(Message::Start);
     let stale = ui.request_id;
-    ui.load_source(source.display().to_string());
+    ui.load_paths(crate::cli::CliArgs {
+        base_path: Some(source.display().to_string()),
+        anime_path: None,
+    });
     ui.handle(Message::EpisodesCompleted {
         request: stale,
         subject,
@@ -97,6 +108,7 @@ fn preview_to_queue() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(ui.queue.entries()[0].status, queue::Status::Completed);
+    assert!(!dir.join("原目标").exists());
     let outputs = target.join("样本(2025)");
     assert_eq!(fs::read_dir(&outputs).unwrap().count(), 12);
     for (n, stem) in [(1, "E01"), (2, "未编号"), (3, "E03"), (4, "E04 [1080p]")] {
