@@ -6,6 +6,15 @@ use std::net::TcpStream;
 
 use native_tls::TlsConnector;
 
+fn request_error(error: std::io::Error) -> BangumiError {
+    use std::io::ErrorKind::*;
+    match error.kind() {
+        TimedOut | WouldBlock | ConnectionReset | ConnectionAborted | BrokenPipe
+        | UnexpectedEof => BangumiError::Transient(error.to_string().into()),
+        _ => BangumiError::Network(error.to_string().into()),
+    }
+}
+
 #[inline(never)]
 pub(in crate::bangumi_api) fn https_get_text(
     url: &str,
@@ -48,8 +57,7 @@ fn https_get_bytes(
     timeout: Duration,
 ) -> Result<Vec<u8>, BangumiError> {
     let addr = (host, port);
-    let stream = TcpStream::connect(addr)
-        .map_err(|e| BangumiError::Network(format!("连接失败: {}", e).into()))?;
+    let stream = TcpStream::connect(addr).map_err(request_error)?;
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|e| BangumiError::Network(format!("设置读取超时失败: {}", e).into()))?;
@@ -69,12 +77,10 @@ fn https_get_bytes(
         host = host,
         ua = user_agent
     );
-    tls.write_all(request.as_bytes())
-        .map_err(|e| BangumiError::Network(format!("写入请求失败: {}", e).into()))?;
+    tls.write_all(request.as_bytes()).map_err(request_error)?;
 
     let mut buf = Vec::new();
-    tls.read_to_end(&mut buf)
-        .map_err(|e| BangumiError::Network(format!("读取响应失败: {}", e).into()))?;
+    tls.read_to_end(&mut buf).map_err(request_error)?;
     Ok(buf)
 }
 

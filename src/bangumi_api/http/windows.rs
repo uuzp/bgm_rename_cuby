@@ -1,6 +1,7 @@
 use super::{BangumiError, parse_https_url, resolve_redirect_url};
 use std::time::Duration;
 use windows_sys::Win32::Networking::WinHttp::{
+    ERROR_WINHTTP_CONNECTION_ERROR, ERROR_WINHTTP_RESEND_REQUEST, ERROR_WINHTTP_TIMEOUT,
     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
@@ -10,6 +11,17 @@ use windows_sys::Win32::Networking::WinHttp::{
 const METHOD_GET_W: [u16; 4] = ['G' as u16, 'E' as u16, 'T' as u16, 0];
 
 type InternetHandle = *mut core::ffi::c_void;
+
+fn request_error(stage: &str) -> BangumiError {
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_WINHTTP_TIMEOUT) => BangumiError::Transient(format!("{stage}超时").into()),
+        Some(ERROR_WINHTTP_CONNECTION_ERROR | ERROR_WINHTTP_RESEND_REQUEST) => {
+            BangumiError::Transient(format!("{stage}时连接中断").into())
+        }
+        _ => BangumiError::Network(format!("{stage}失败：{error}").into()),
+    }
+}
 
 struct WinHttpHandle(InternetHandle);
 
@@ -102,12 +114,12 @@ pub(in crate::bangumi_api) fn https_get_text(
             )
         };
         if ok == 0 {
-            return Err(BangumiError::Network("WinHttpSendRequest失败".into()));
+            return Err(request_error("发送请求"));
         }
 
         let ok: i32 = unsafe { WinHttpReceiveResponse(request.get(), std::ptr::null_mut()) };
         if ok == 0 {
-            return Err(BangumiError::Network("WinHttpReceiveResponse失败".into()));
+            return Err(request_error("接收响应"));
         }
 
         let status_code = unsafe { query_status_code(request.get()) }
@@ -142,9 +154,7 @@ pub(in crate::bangumi_api) fn https_get_text(
             let mut available: u32 = 0;
             let ok: i32 = unsafe { WinHttpQueryDataAvailable(request.get(), &mut available) };
             if ok == 0 {
-                return Err(BangumiError::Network(
-                    "WinHttpQueryDataAvailable失败".into(),
-                ));
+                return Err(request_error("查询响应长度"));
             }
             if available == 0 {
                 break;
@@ -165,7 +175,10 @@ pub(in crate::bangumi_api) fn https_get_text(
                 )
             };
             if ok == 0 {
-                return Err(BangumiError::Network("WinHttpReadData失败".into()));
+                return Err(request_error("读取响应"));
+            }
+            if read == 0 {
+                return Err(BangumiError::Transient("响应意外中断".into()));
             }
             body.extend_from_slice(&chunk[..read as usize]);
         }

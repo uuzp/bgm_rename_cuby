@@ -10,10 +10,13 @@ const DEFAULT_USER_AGENT: &str = "uuzp/bgm_rename_cuby";
 // 旧版番名搜索接口偶尔需要十几秒才返回首字节；不要把额外等待叠加到每页剧集。
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(25);
 const EPISODE_TIMEOUT: Duration = Duration::from_secs(10);
+// 高峰时剧集接口的首字节可能需要 30 秒以上，仅补请求放宽等待时间。
+const RETRY_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug)]
 pub enum BangumiError {
     Network(Cow<'static, str>),
+    Transient(Cow<'static, str>),
     NotFound,
     RateLimit,
     Parse(Cow<'static, str>),
@@ -23,7 +26,9 @@ pub enum BangumiError {
 impl std::fmt::Display for BangumiError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            BangumiError::Network(msg) => write!(f, "网络错误: {}", msg),
+            BangumiError::Network(msg) | BangumiError::Transient(msg) => {
+                write!(f, "网络错误: {}", msg)
+            }
             BangumiError::NotFound => write!(f, "未找到请求的资源"),
             BangumiError::RateLimit => write!(f, "请求频率限制，请稍后重试"),
             BangumiError::Parse(msg) => write!(f, "数据解析错误: {}", msg),
@@ -215,23 +220,30 @@ fn search_with(
 }
 
 pub fn get_episodes(subject: &Subject) -> Result<Episodes, BangumiError> {
-    let items = fetch_pages(|offset| {
+    let items = fetch_pages(|offset, timeout| {
         let url = format!(
             "{BGM_API_BASE}/v0/episodes?subject_id={}&type=0&limit=100&offset={offset}",
             subject.id
         );
-        fetch_json(&url, EPISODE_TIMEOUT)
+        fetch_json(&url, timeout)
     })?;
     Ok(Episodes { items })
 }
 
 fn fetch_pages(
-    mut page: impl FnMut(usize) -> Result<EpisodeResponse, BangumiError>,
+    mut page: impl FnMut(usize, Duration) -> Result<EpisodeResponse, BangumiError>,
 ) -> Result<Vec<Episode>, BangumiError> {
     let mut items = Vec::new();
     let mut total = None;
     loop {
-        let response = page(items.len())?;
+        // 只补请求断开的这一页一次。限流、解析失败和其他 HTTP 错误直接返回。
+        let response = match page(items.len(), EPISODE_TIMEOUT) {
+            Err(BangumiError::Transient(_)) => {
+                std::thread::sleep(Duration::from_millis(350));
+                page(items.len(), RETRY_TIMEOUT)?
+            }
+            other => other?,
+        };
         if total.is_some_and(|n| n != response.total)
             || items.len() + response.data.len() > response.total
             || (response.data.is_empty() && items.len() < response.total)
@@ -316,7 +328,7 @@ mod tests {
     #[test]
     fn pages_follow_actual_size_and_stop_at_total() {
         let mut requested = Vec::new();
-        let result = fetch_pages(|offset| {
+        let result = fetch_pages(|offset, _| {
             requested.push(offset);
             let data = (offset..(offset + 100).min(205))
                 .map(|n| Episode {
@@ -331,6 +343,55 @@ mod tests {
         .unwrap();
         assert_eq!(requested, [0, 100, 200]);
         assert_eq!(result.last().unwrap().sort, 205);
+    }
+
+    #[test]
+    fn only_transient_page_errors_are_retried_once_at_the_same_offset() {
+        let mut calls = Vec::new();
+        let episodes = fetch_pages(|offset, timeout| {
+            assert_eq!(
+                timeout,
+                if calls.len() == 2 {
+                    RETRY_TIMEOUT
+                } else {
+                    EPISODE_TIMEOUT
+                }
+            );
+            calls.push(offset);
+            if calls.len() == 2 {
+                return Err(BangumiError::Transient("连接中断".into()));
+            }
+            Ok(EpisodeResponse {
+                total: 2,
+                data: vec![Episode {
+                    sort: offset as u64 + 1,
+                    ep: None,
+                    name: String::new(),
+                    name_cn: String::new(),
+                }],
+            })
+        })
+        .unwrap();
+        assert_eq!(calls, [0, 1, 1]);
+        assert_eq!(episodes.len(), 2);
+        calls.clear();
+        assert!(
+            fetch_pages(|offset, _| {
+                calls.push(offset);
+                Err(BangumiError::Transient("超时".into()))
+            })
+            .is_err()
+        );
+        assert_eq!(calls, [0, 0]);
+        calls.clear();
+        assert!(
+            fetch_pages(|offset, _| {
+                calls.push(offset);
+                Err(BangumiError::RateLimit)
+            })
+            .is_err()
+        );
+        assert_eq!(calls, [0]);
     }
 
     #[test]
@@ -352,7 +413,7 @@ mod tests {
     #[test]
     fn changed_totals_do_not_produce_a_partial_list() {
         assert!(
-            fetch_pages(|offset| Ok(EpisodeResponse {
+            fetch_pages(|offset, _| Ok(EpisodeResponse {
                 total: if offset == 0 { 3 } else { 2 },
                 data: vec![Episode {
                     sort: offset as u64 + 1,
@@ -368,14 +429,14 @@ mod tests {
     #[test]
     fn empty_page_is_not_a_complete_series() {
         assert!(
-            fetch_pages(|_| Ok(EpisodeResponse {
+            fetch_pages(|_, _| Ok(EpisodeResponse {
                 total: 12,
                 data: vec![]
             }))
             .is_err()
         );
         assert!(
-            fetch_pages(|_| Ok(EpisodeResponse {
+            fetch_pages(|_, _| Ok(EpisodeResponse {
                 total: 0,
                 data: vec![]
             }))
