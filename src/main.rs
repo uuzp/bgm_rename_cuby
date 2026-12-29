@@ -1,10 +1,5 @@
 #![windows_subsystem = "windows"]
 
-// 部分预编译 FLTK 仍引用 GDI+。
-#[cfg(windows)]
-#[link(name = "gdiplus")]
-unsafe extern "system" {}
-
 mod bangumi_api;
 mod cli;
 mod episode_number;

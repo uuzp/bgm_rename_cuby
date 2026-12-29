@@ -73,6 +73,26 @@ cargo build --release --locked
 
 默认测试不访问 Bangumi。需要实际检查短篇和长篇接口时，可单独运行 `cargo test --locked live_metadata -- --ignored --nocapture`。在 Windows 桌面可运行 `cargo test --locked preview_to_queue -- --ignored`，用临时样本检查预览和队列。
 
+### Windows x64 精简构建
+
+日常开发仍可用上面的 Cargo 命令。Windows 发布流程使用[精简构建脚本](scripts/build_windows.py)：先从 Cargo 锁定的 `fltk-sys` 源码副本编译静态库，再测试和打包。保留 GDI+、SVG、线程及 Rust 标准库，不修改 Cargo 注册表缓存，也不需要用户安装 Python 或 CMake 才能运行成品。
+
+在 **x64 Native Tools Command Prompt**（或已加载 MSVC x64 环境的终端）进入仓库根目录，确认 Git、Rust 和 Windows SDK 可用。以下命令任选一种：
+
+```powershell
+# 使用 uv 自动准备指定版本的 CMake 和 Ninja
+uv run --script scripts/build_windows.py --test
+
+# 如果已有 Python 3.10+、CMake 3.28+ 和 Ninja
+python scripts/build_windows.py --test
+```
+
+输出为 `target/windows-lean/release/cuby.exe`，与普通构建的 `target/release/cuby.exe` 分开。首次需要编译 FLTK，后续可复用缓存；`--jobs 2` 可减少并行占用。省略 `--test` 只构建。Windows 的「打开目录」复用系统 Shell，按系统关联打开文件管理器。
+
+要手动检查打开目录，先在 PowerShell 中将 `$env:CUBY_SMOKE_DIR` 设为一个已有的测试目录，再运行 `cargo test --locked open_directory_smoke -- --ignored`。这会实际打开该目录，默认测试不会打开窗口。
+
+### 代码结构
+
 界面资源随可执行文件分发。更换 Logo 时，只需替换 [8 位 RGBA 原图](images/ice-cubes.png)，[构建脚本](build.rs) 会自动生成无损压缩的像素数据。Windows 的文件图标由 [ICO](images/ice-cubes.ico) 单独提供。
 
 | 代码 | 职责 |
@@ -95,6 +115,7 @@ cargo build --release --locked
 
 - 增加按集号匹配、未配正篇汇总、重复集提示、逐行指定与跳过。
 - 将预览确认的文件与目标名一起入队，避免漏集后整体错位。字幕与重试使用同一份配对。
+- Windows 发布构建按体积优化原生 FLTK，复用系统 Shell 打开目录。
 
 ### v0.5.2 · 界面与体积优化
 

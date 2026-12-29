@@ -73,13 +73,13 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            binary: cuby.exe
+            binary: target/windows-lean/release/cuby.exe
             asset: cuby-windows-x86_64.exe
           - os: ubuntu-24.04
-            binary: cuby
+            binary: target/release/cuby
             asset: cuby-linux-x86_64
           - os: macos-26
-            binary: cuby
+            binary: target/release/cuby
             asset: cuby-macos-arm64
     steps:
       - uses: actions/checkout@v6
@@ -99,13 +99,24 @@ jobs:
             libxcursor-dev libxrender-dev libxfixes-dev libgl1-mesa-dev \
             libfontconfig1-dev libfreetype6-dev libcairo2-dev libglib2.0-dev libpango1.0-dev
 
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+      - name: Test and build compact Windows binary
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          python scripts\build_windows.py --test
+      - name: Test and build Linux or macOS binary
+        if: runner.os != 'Windows'
+        run: |
+          cargo test --locked
+          cargo build --release --locked
       - name: Prepare binary
         shell: bash
         run: |
           mkdir dist
-          cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+          cp "${{ matrix.binary }}" "dist/${{ matrix.asset }}"
       # 同一套 Xcode SDK 生成两个独立的 macOS 可执行文件。
       - name: Build Intel Mac binary
         if: runner.os == 'macOS'
